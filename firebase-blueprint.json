@@ -1,0 +1,312 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user workspace settings linking a signed-in account to their active couple journal.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "activeJournalId": { "type": "string", "minLength": 0, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "activeJournalId", "createdAt", "updatedAt"]
+    },
+    "Journal": {
+      "title": "Couple Journal",
+      "description": "Private shared relationship space for a couple.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coupleName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "issueTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "coupleName", "issueTitle", "tagline", "startDate", "ownerId", "createdAt", "updatedAt"]
+    },
+    "JournalMember": {
+      "title": "Journal Member",
+      "description": "Account membership record controlling access to a private couple journal.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "partner"] },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "inviteCode": { "type": "string", "minLength": 0, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "journalId", "role", "nickname", "inviteCode", "joinedAt"]
+    },
+    "PartnerProfile": {
+      "title": "Partner Profile",
+      "description": "Netflix-style partner profile inside a shared couple account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "roleLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 260 },
+        "favoriteNote": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "birthday": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "avatarColor": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "avatarDataUrl": { "type": "string", "minLength": 0, "maxLength": 260000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "ownerId", "displayName", "roleLabel", "bio", "favoriteNote", "birthday", "avatarColor", "avatarDataUrl", "createdAt", "updatedAt"]
+    },
+    "FeedPost": {
+      "title": "Memory Feed Post",
+      "description": "Instagram-style uploaded memory post with caption, photo/media, and reactions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "caption": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "location": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "memoryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "mood": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "mediaDataUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "authorId", "profileId", "authorName", "caption", "location", "memoryDate", "mood", "mediaDataUrl", "reactions", "createdAt", "updatedAt"]
+    },
+    "FeedComment": {
+      "title": "Feed Post Comment",
+      "description": "Comment written by a partner on a feed post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "postId", "authorId", "profileId", "authorName", "text", "createdAt"]
+    },
+    "FavoriteThing": {
+      "title": "Favorite Thing",
+      "description": "A card in the horizontal carousel celebrating favorite things about each other.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "aboutName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "note": { "type": "string", "minLength": 0, "maxLength": 280 },
+        "photoDataUrl": { "type": "string", "minLength": 0, "maxLength": 260000 },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "authorId", "authorName", "aboutName", "title", "note", "photoDataUrl", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "AlbumPhoto": {
+      "title": "Album Photo",
+      "description": "Favorite picture stored in the couple's private digital photo album.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "subject": { "type": "string", "enum": ["partner1", "partner2", "together"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "caption": { "type": "string", "minLength": 0, "maxLength": 280 },
+        "takenDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "photoDataUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "isFavorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "authorId", "uploadedByName", "subject", "title", "caption", "takenDate", "photoDataUrl", "isFavorite", "createdAt", "updatedAt"]
+    },
+    "BucketItem": {
+      "title": "Bucket List Item",
+      "description": "A shared date idea or goal with completion toggle, thoughts, and photo.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "emoji": { "type": "string", "minLength": 0, "maxLength": 12 },
+        "completed": { "type": "boolean" },
+        "completedDate": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "thoughts": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "photoDataUrl": { "type": "string", "minLength": 0, "maxLength": 260000 },
+        "addedByName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "authorId", "title", "emoji", "completed", "completedDate", "thoughts", "photoDataUrl", "addedByName", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "CookbookDish": {
+      "title": "The Big Back Book Dish",
+      "description": "Recipe, ratings, photo, and notes in musamdpu@gmail.com's exclusive Big Back Book.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ingredients": { "type": "array" },
+        "instructions": { "type": "string", "minLength": 0, "maxLength": 4000 },
+        "dateCooked": { "type": "string", "minLength": 0, "maxLength": 10 },
+        "photoDataUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "partner1Rating": { "type": "number" },
+        "partner2Rating": { "type": "number" },
+        "status": { "type": "string", "enum": ["cooked", "wishlist"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "authorId", "title", "ingredients", "instructions", "dateCooked", "photoDataUrl", "partner1Rating", "partner2Rating", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "DishComment": {
+      "title": "Cookbook Dish Comment",
+      "description": "Comment or taste note on a Big Back Book dish.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dishId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "dishId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "LoveLetter": {
+      "title": "Love Letter",
+      "description": "Intimate letter between partners or from Us to Us with optional media attachment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "occasion": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "writtenDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "mediaDataUrl": { "type": "string", "minLength": 0, "maxLength": 260000 },
+        "isPinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "authorId", "fromName", "toName", "title", "body", "occasion", "writtenDate", "mediaDataUrl", "isPinned", "createdAt", "updatedAt"]
+    },
+    "TriptychFrame": {
+      "title": "Curated Keepsake Frame",
+      "description": "Photo frame for the Valentine Archive keepsake gallery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "section": { "type": "string", "enum": ["cover", "choose", "keepsake"] },
+        "slotIndex": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "caption": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "dateLabel": { "type": "string", "minLength": 0, "maxLength": 50 },
+        "photoDataUrl": { "type": "string", "minLength": 0, "maxLength": 260000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "authorId", "section", "slotIndex", "title", "caption", "dateLabel", "photoDataUrl", "createdAt", "updatedAt"]
+    },
+    "JournalInvite": {
+      "title": "Journal Invite",
+      "description": "Optional invite code for linking a second Google account to a shared journal.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "journalId", "ownerId", "createdByName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user record linking to their active couple journal."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/JournalInvite" },
+      "description": "Optional partner invite codes for joining a shared journal."
+    },
+    "/journals/{journalId}": {
+      "schema": { "$ref": "#/entities/Journal" },
+      "description": "Private couple journal root document."
+    },
+    "/journals/{journalId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/JournalMember" },
+      "description": "Authorized Firebase Auth UIDs for the couple journal."
+    },
+    "/journals/{journalId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/PartnerProfile" },
+      "description": "Netflix-style partner profiles inside the couple account."
+    },
+    "/journals/{journalId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/FeedPost" },
+      "description": "Instagram-like memory feed uploads with reactions."
+    },
+    "/journals/{journalId}/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/FeedComment" },
+      "description": "Comments on memory feed posts."
+    },
+    "/journals/{journalId}/favThings/{favId}": {
+      "schema": { "$ref": "#/entities/FavoriteThing" },
+      "description": "Horizontal carousel items for favorite things about each other."
+    },
+    "/journals/{journalId}/album/{photoId}": {
+      "schema": { "$ref": "#/entities/AlbumPhoto" },
+      "description": "Digital photo album storing favorite pictures of each other."
+    },
+    "/journals/{journalId}/bucket/{itemId}": {
+      "schema": { "$ref": "#/entities/BucketItem" },
+      "description": "Shared bucket list dates and goals."
+    },
+    "/journals/{journalId}/cookbook/{dishId}": {
+      "schema": { "$ref": "#/entities/CookbookDish" },
+      "description": "The Big Back Book cookbook (restricted to verified musamdpu@gmail.com)."
+    },
+    "/journals/{journalId}/cookbook/{dishId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/DishComment" },
+      "description": "Comments on Big Back Book dishes (restricted to verified musamdpu@gmail.com)."
+    },
+    "/journals/{journalId}/letters/{letterId}": {
+      "schema": { "$ref": "#/entities/LoveLetter" },
+      "description": "Love letters with optional media attachment."
+    },
+    "/journals/{journalId}/frames/{frameId}": {
+      "schema": { "$ref": "#/entities/TriptychFrame" },
+      "description": "Valentine Archive keepsake frames."
+    }
+  }
+}

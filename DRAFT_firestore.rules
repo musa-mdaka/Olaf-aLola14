@@ -1,0 +1,343 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isJournalMember(journalId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/journals/$(journalId)/members/$(request.auth.uid));
+    }
+
+    function isJournalOwner(journalId) {
+      return isSignedIn() && get(/databases/$(database)/documents/journals/$(journalId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'activeJournalId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'activeJournalId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.activeJournalId is string && data.activeJournalId.size() <= 128 && data.activeJournalId.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJournal(data, journalId) {
+      return data.keys().hasAll(['id', 'coupleName', 'issueTitle', 'tagline', 'startDate', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'coupleName', 'issueTitle', 'tagline', 'startDate', 'ownerId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == journalId
+        && data.coupleName is string && data.coupleName.size() >= 1 && data.coupleName.size() <= 80
+        && data.issueTitle is string && data.issueTitle.size() >= 1 && data.issueTitle.size() <= 120
+        && data.tagline is string && data.tagline.size() <= 240
+        && isValidDateStr(data.startDate)
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, journalId, memberId) {
+      return data.keys().hasAll(['uid', 'journalId', 'role', 'nickname', 'inviteCode', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'journalId', 'role', 'nickname', 'inviteCode', 'joinedAt'])
+        && isValidId(data.uid) && data.uid == memberId
+        && isValidId(data.journalId) && data.journalId == journalId
+        && data.role in ['owner', 'partner']
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40
+        && data.inviteCode is string && data.inviteCode.size() <= 32 && data.inviteCode.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidInvite(data, inviteCode) {
+      return data.keys().hasAll(['code', 'journalId', 'ownerId', 'createdByName', 'createdAt'])
+        && data.keys().hasOnly(['code', 'journalId', 'ownerId', 'createdByName', 'createdAt'])
+        && isValidId(data.code) && data.code == inviteCode && data.code.size() >= 6 && data.code.size() <= 32
+        && isValidId(data.journalId)
+        && isValidId(data.ownerId)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 60
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEntry(data, journalId, entryId) {
+      return data.keys().hasAll([
+          'id', 'journalId', 'authorId', 'authorName', 'entryType', 'chapterNumber',
+          'title', 'subtitle', 'entryDate', 'location', 'body', 'pullQuote',
+          'mood', 'photoDataUrl', 'photoCaption', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'journalId', 'authorId', 'authorName', 'entryType', 'chapterNumber',
+          'title', 'subtitle', 'entryDate', 'location', 'body', 'pullQuote',
+          'mood', 'photoDataUrl', 'photoCaption', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == entryId
+        && isValidId(data.journalId) && data.journalId == journalId
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50
+        && data.entryType in ['milestone', 'diary', 'feature']
+        && data.chapterNumber is number && data.chapterNumber >= 0 && data.chapterNumber <= 9999
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.subtitle is string && data.subtitle.size() <= 220
+        && isValidDateStr(data.entryDate)
+        && data.location is string && data.location.size() <= 80
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 8000
+        && data.pullQuote is string && data.pullQuote.size() <= 320
+        && data.mood is string && data.mood.size() <= 40
+        && data.photoDataUrl is string && data.photoDataUrl.size() <= 260000
+        && data.photoCaption is string && data.photoCaption.size() <= 180
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLetter(data, journalId, letterId) {
+      return data.keys().hasAll([
+          'id', 'journalId', 'authorId', 'fromName', 'toName', 'title',
+          'body', 'occasion', 'writtenDate', 'isPinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'journalId', 'authorId', 'fromName', 'toName', 'title',
+          'body', 'occasion', 'writtenDate', 'isPinned', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == letterId
+        && isValidId(data.journalId) && data.journalId == journalId
+        && isValidId(data.authorId)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 50
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 50
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 8000
+        && data.occasion is string && data.occasion.size() <= 80
+        && isValidDateStr(data.writtenDate)
+        && data.isPinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFrame(data, journalId, frameId) {
+      return data.keys().hasAll([
+          'id', 'journalId', 'authorId', 'section', 'slotIndex',
+          'title', 'caption', 'dateLabel', 'photoDataUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'journalId', 'authorId', 'section', 'slotIndex',
+          'title', 'caption', 'dateLabel', 'photoDataUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == frameId
+        && isValidId(data.journalId) && data.journalId == journalId
+        && isValidId(data.authorId)
+        && data.section in ['cover', 'choose', 'keepsake']
+        && data.slotIndex is number && data.slotIndex >= 0 && data.slotIndex <= 20
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.caption is string && data.caption.size() <= 200
+        && data.dateLabel is string && data.dateLabel.size() <= 50
+        && data.photoDataUrl is string && data.photoDataUrl.size() <= 260000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- COLLECTIONS ---
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeJournalId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode) && inviteCode.size() >= 6 && inviteCode.size() <= 32;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(inviteCode)
+        && isValidInvite(incoming(), inviteCode)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && isJournalOwner(incoming().journalId);
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(inviteCode) && existing().ownerId == request.auth.uid;
+    }
+
+    match /journals/{journalId} {
+      allow get: if isValidId(journalId) && (isJournalMember(journalId) || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(journalId)
+        && isValidJournal(incoming(), journalId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/journals/$(journalId)/members/$(request.auth.uid));
+      allow update: if isVerified()
+        && isValidId(journalId)
+        && isJournalMember(journalId)
+        && isValidJournal(incoming(), journalId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['coupleName', 'issueTitle', 'tagline', 'startDate', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(journalId) && existing().ownerId == request.auth.uid;
+
+      match /members/{memberId} {
+        allow get: if isValidId(journalId) && isValidId(memberId) && (isOwner(memberId) || isJournalMember(journalId));
+        allow list: if isValidId(journalId) && isJournalMember(journalId) && existing().journalId == journalId;
+        allow create: if isVerified()
+          && isValidId(journalId)
+          && isValidId(memberId)
+          && isValidMember(incoming(), journalId, memberId)
+          && incoming().uid == request.auth.uid
+          && incoming().joinedAt == request.time
+          && (
+            (incoming().role == 'owner'
+              && incoming().inviteCode == ''
+              && getAfter(/databases/$(database)/documents/journals/$(journalId)).data.ownerId == request.auth.uid)
+            ||
+            (incoming().role == 'partner'
+              && isValidId(incoming().inviteCode)
+              && exists(/databases/$(database)/documents/invites/$(incoming().inviteCode))
+              && get(/databases/$(database)/documents/invites/$(incoming().inviteCode)).data.journalId == journalId)
+          );
+        allow update: if isVerified()
+          && isValidId(journalId)
+          && isValidId(memberId)
+          && isOwner(memberId)
+          && isJournalMember(journalId)
+          && isValidMember(incoming(), journalId, memberId)
+          && incoming().uid == existing().uid
+          && incoming().journalId == existing().journalId
+          && incoming().role == existing().role
+          && incoming().inviteCode == existing().inviteCode
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nickname']);
+        allow delete: if isVerified() && isValidId(journalId) && isValidId(memberId) && (isOwner(memberId) || isJournalOwner(journalId));
+      }
+
+      match /entries/{entryId} {
+        allow get: if isValidId(journalId) && isValidId(entryId) && isJournalMember(journalId);
+        allow list: if isValidId(journalId) && isJournalMember(journalId) && existing().journalId == journalId;
+        allow create: if isVerified()
+          && isValidId(journalId)
+          && isValidId(entryId)
+          && isJournalMember(journalId)
+          && isValidEntry(incoming(), journalId, entryId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(journalId)
+          && isValidId(entryId)
+          && isJournalMember(journalId)
+          && isValidEntry(incoming(), journalId, entryId)
+          && incoming().id == existing().id
+          && incoming().journalId == existing().journalId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'authorName', 'entryType', 'chapterNumber', 'title', 'subtitle',
+            'entryDate', 'location', 'body', 'pullQuote', 'mood',
+            'photoDataUrl', 'photoCaption', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(journalId) && isValidId(entryId) && isJournalMember(journalId);
+      }
+
+      match /letters/{letterId} {
+        allow get: if isValidId(journalId) && isValidId(letterId) && isJournalMember(journalId);
+        allow list: if isValidId(journalId) && isJournalMember(journalId) && existing().journalId == journalId;
+        allow create: if isVerified()
+          && isValidId(journalId)
+          && isValidId(letterId)
+          && isJournalMember(journalId)
+          && isValidLetter(incoming(), journalId, letterId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(journalId)
+          && isValidId(letterId)
+          && isJournalMember(journalId)
+          && isValidLetter(incoming(), journalId, letterId)
+          && incoming().id == existing().id
+          && incoming().journalId == existing().journalId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fromName', 'toName', 'title', 'body', 'occasion', 'writtenDate', 'isPinned', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(journalId) && isValidId(letterId) && isJournalMember(journalId);
+      }
+
+      match /frames/{frameId} {
+        allow get: if isValidId(journalId) && isValidId(frameId) && isJournalMember(journalId);
+        allow list: if isValidId(journalId) && isJournalMember(journalId) && existing().journalId == journalId;
+        allow create: if isVerified()
+          && isValidId(journalId)
+          && isValidId(frameId)
+          && isJournalMember(journalId)
+          && isValidFrame(incoming(), journalId, frameId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(journalId)
+          && isValidId(frameId)
+          && isJournalMember(journalId)
+          && isValidFrame(incoming(), journalId, frameId)
+          && incoming().id == existing().id
+          && incoming().journalId == existing().journalId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'section', 'slotIndex', 'title', 'caption', 'dateLabel', 'photoDataUrl', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(journalId) && isValidId(frameId) && isJournalMember(journalId);
+      }
+    }
+  }
+}

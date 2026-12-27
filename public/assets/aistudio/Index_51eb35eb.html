@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>A Question for You...</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;800&display=swap" rel="stylesheet">
+
+    <style>
+        /* --- RESET & VARIABLES --- */
+        :root {
+            --bg-body: #2b050a; 
+            --card-radius: 32px;
+            --font-main: 'Inter', sans-serif;
+            --text-primary: #111;
+            --text-secondary: #884c55;
+            --accent-pink: #ff4d6d;
+            --transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: var(--font-main);
+            background-color: var(--bg-body);
+            color: var(--text-primary);
+            padding: 40px;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .main-container {
+            width: 100%;
+            max-width: 1400px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            margin-bottom: 30px;
+        }
+
+        .card {
+            position: relative;
+            background: #fff;
+            border-radius: var(--card-radius);
+            overflow: hidden;
+            height: 700px;
+            padding: 40px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.2);
+            transition: var(--transition);
+        }
+
+        /* --- NAVIGATION --- */
+        .nav-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            z-index: 10;
+            width: 100%;
+        }
+
+        .logo { font-size: 0.9rem; font-weight: 600; line-height: 1.2; text-transform: uppercase; }
+        .logo span { font-weight: 400; opacity: 0.6; text-transform: none; }
+        .icon-center { font-size: 1.2rem; color: var(--accent-pink); }
+
+        .btn-pill {
+            padding: 10px 24px;
+            border-radius: 100px;
+            text-decoration: none;
+            font-size: 0.85rem;
+            font-weight: 500;
+        }
+        .btn-pill.black { background: #000; color: #fff; }
+        .btn-pill.white { background: #fff; color: var(--accent-pink); }
+
+        /* --- HERO --- */
+        .card.hero {
+            background: linear-gradient(135deg, #ff758c 0%, #ff7eb3 100%);
+            color: white;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .hero-content {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: flex-end;
+            overflow: hidden;
+        }
+
+        .hero-title {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 10vw;
+            font-weight: 800;
+            letter-spacing: -0.05em;
+            color: rgba(255,255,255,0.9);
+            z-index: 1;
+        }
+
+        .hero-portrait {
+            height: 85%;
+            z-index: 2;
+            mask-image: linear-gradient(to bottom, black 80%, transparent 100%);
+            -webkit-mask-image: linear-gradient(to bottom, black 80%, transparent 100%);
+        }
+
+        /* --- GRID CONTENT --- */
+        .content-center { text-align: center; display: flex; flex-direction: column; align-items: center; height: 100%; }
+        .badge { background: #fff0f3; color: var(--accent-pink); padding: 6px 12px; border-radius: 8px; font-size: 0.75rem; font-weight: 600; margin-bottom: 20px; margin-top: 20px; }
+        h2 { font-size: 2.5rem; letter-spacing: -0.03em; margin-bottom: 15px; }
+        .subtitle { font-size: 1rem; color: var(--text-secondary); line-height: 1.5; max-width: 400px; margin-bottom: 40px; }
+
+        .features-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; width: 100%; margin-top: auto; }
+        .img-container { background: #f0f0f0; border-radius: 12px; aspect-ratio: 3/4; overflow: hidden; }
+        .img-container img { width: 100%; height: 100%; object-fit: cover; }
+        .feature-box h3 { font-size: 0.9rem; font-weight: 600; margin-top: 10px; text-align: left; }
+
+        /* --- PROPOSAL CARD --- */
+        .cta-heading { font-size: 2.8rem; line-height: 1.1; margin-top: 40px; margin-bottom: 20px; }
+        .btn-solid { background: #ff4d6d; color: #fff; padding: 16px 40px; border-radius: 100px; font-weight: 600; text-decoration: none; margin-top: 20px; }
+        .gallery-peek { display: flex; justify-content: center; gap: 15px; margin-top: auto; width: 100%; height: 200px; align-items: flex-end; }
+        .gallery-card { width: 30%; height: 250px; background: #eee; border-radius: 16px 16px 0 0; overflow: hidden; transform: translateY(30px); }
+        .gallery-card.middle { height: 280px; z-index: 2; transform: translateY(10px); }
+        .gallery-card img { width: 100%; height: 100%; object-fit: cover; }
+
+        /* --- I HEART U SECTION --- */
+        .error-container { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; }
+        .big-num { font-size: 10rem; font-weight: 300; line-height: 1; }
+        
+        .heart-graphic {
+            width: 100px;
+            height: 100px;
+            position: relative;
+            margin: 0 20px;
+            animation: heartBeat 1.2s infinite;
+        }
+
+        .heart-inner {
+            background-color: var(--accent-pink);
+            display: inline-block;
+            height: 50px;
+            position: relative;
+            top: 20px;
+            transform: rotate(-45deg);
+            width: 50px;
+            border-radius: 5px;
+        }
+
+        .heart-inner:before, .heart-inner:after {
+            content: "";
+            background-color: var(--accent-pink);
+            border-radius: 50%;
+            height: 50px;
+            position: absolute;
+            width: 50px;
+        }
+        .heart-inner:before { top: -25px; left: 0; }
+        .heart-inner:after { left: 25px; top: 0; }
+
+        @keyframes heartBeat {
+            0% { transform: scale(1); }
+            15% { transform: scale(1.15); }
+            30% { transform: scale(1); }
+            45% { transform: scale(1.2); }
+            70% { transform: scale(1); }
+        }
+
+        /* --- FINAL FULL WIDTH CARD --- */
+        .full-card {
+            width: 100%;
+            max-width: 1400px;
+            background: #fff;
+            border-radius: var(--card-radius);
+            padding: 120px 40px;
+            text-align: center;
+            position: relative;
+            min-height: 500px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.2);
+            overflow: hidden;
+        }
+
+        .valentine-title { font-size: 4.5rem; font-weight: 800; letter-spacing: -0.05em; margin-bottom: 50px; }
+
+        .button-group {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 30px;
+            width: 100%;
+            height: 150px;
+            position: relative;
+        }
+
+        .val-btn {
+            padding: 18px 50px;
+            font-size: 1.4rem;
+            font-weight: 700;
+            border-radius: 100px;
+            border: none;
+            cursor: pointer;
+            z-index: 10;
+        }
+
+        .btn-yes { background-color: var(--accent-pink); color: white; }
+        .btn-no { background-color: #f0f0f0; color: #444; position: absolute; transition: 0.1s ease-out; }
+
+        .heart-rain {
+            position: fixed;
+            font-size: 2rem;
+            top: -10%;
+            z-index: 9999;
+            pointer-events: none;
+            animation: fall linear forwards;
+        }
+
+        @keyframes fall { to { transform: translateY(110vh) rotate(360deg); } }
+
+        @media (max-width: 900px) { 
+            .main-container { grid-template-columns: 1fr; } 
+            .valentine-title { font-size: 2.5rem; }
+            body { padding: 20px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="main-container">
+        <section class="card hero">
+            <nav class="nav-bar">
+                <div class="logo">Be Mine? <br><span>Feb 14, 2026</span></div>
+                <div class="icon-center">♥</div>
+                <a href="#" class="btn-pill white">Our Story</a>
+            </nav>
+            <div class="hero-content">
+                <h1 class="hero-title">FOREVER</h1>
+                <img src="img1 (1).jpg" alt="Us" class="hero-portrait">
+            </div>
+        </section>
+
+        <section class="card">
+            <nav class="nav-bar">
+                <div class="logo">My Heart <br><span>Since Day One</span></div>
+                <div class="icon-center">♥</div>
+                <a href="#" class="btn-pill black">Love You</a>
+            </nav>
+            <div class="content-center">
+                <span class="badge">Our Moments</span>
+                <h2>Why I choose you</h2>
+                <div class="features-grid">
+                    <div class="feature-box">
+                        <div class="img-container"><img src="img1 (4).jpg"></div>
+                        <h3>The way you smile</h3>
+                    </div>
+                    <div class="feature-box">
+                        <div class="img-container"><img src="img1 (6).jpg"></div>
+                        <h3>The way we grow</h3>
+                    </div>
+                    <div class="feature-box">
+                        <div class="img-container"><img src="img1 (5).jpg"></div>
+                        <h3>The way we love</h3>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="card">
+            <nav class="nav-bar">
+                <div class="logo">The Question <br><span>A New Chapter</span></div>
+                <div class="icon-center">♥</div>
+                <a href="#" class="btn-pill black">Forever</a>
+            </nav>
+            <div class="content-center">
+                <h2 class="cta-heading">Will you take this<br>journey with me?</h2>
+                <a href="#valentine-section" class="btn-solid">Say Yes</a>
+                <div class="gallery-peek">
+                    <div class="gallery-card"><img src="img1 (7).jpg"></div>
+                    <div class="gallery-card middle"><img src="img1 (8).jpg"></div>
+                    <div class="gallery-card"><img src="img1 (9).jpg"></div>
+                </div>
+            </div>
+        </section>
+
+        <section class="card">
+            <nav class="nav-bar">
+                <div class="logo">Save the Date <br><span>Our Future</span></div>
+                <div class="icon-center">♥</div>
+                <a href="#" class="btn-pill black">Always</a>
+            </nav>
+            <div class="error-container">
+                <span class="badge">A Little Message</span>
+                <div class="error-visual">
+                    <span class="big-num">I</span>
+                    <div class="heart-graphic"><div class="heart-inner"></div></div>
+                    <span class="big-num">U</span>
+                </div>
+                <div style="display:flex; gap:10px; margin-top:20px;">
+                    <img src="img1 (10).jpg" style="width:50px; height:50px; border-radius:50%; object-fit:cover;">
+                    <img src="img1 (11).jpg" style="width:50px; height:50px; border-radius:50%; object-fit:cover;">
+                    <img src="img1 (12).jpg" style="width:50px; height:50px; border-radius:50%; object-fit:cover;">
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <section class="full-card" id="valentine-section">
+        <h2 class="valentine-title" id="mainTitle">Will you be my Valentine?</h2>
+        <div class="button-group" id="btnGroup">
+            <button class="val-btn btn-yes" onclick="celebrate()">Yes</button>
+            <button class="val-btn btn-no" id="noBtn">No</button>
+        </div>
+    </section>
+
+    <script>
+        const noBtn = document.getElementById('noBtn');
+        const btnGroup = document.getElementById('btnGroup');
+
+        const moveNo = () => {
+            const containerWidth = btnGroup.offsetWidth;
+            const containerHeight = btnGroup.offsetHeight;
+            const newX = Math.floor(Math.random() * (containerWidth - noBtn.offsetWidth));
+            const newY = Math.floor(Math.random() * (containerHeight - noBtn.offsetHeight));
+            noBtn.style.left = `${newX}px`;
+            noBtn.style.top = `${newY}px`;
+        };
+
+        noBtn.addEventListener('mouseover', moveNo);
+        noBtn.addEventListener('touchstart', (e) => { e.preventDefault(); moveNo(); });
+
+        function celebrate() {
+            document.getElementById('mainTitle').innerHTML = "Yay! ❤️ I love you!";
+            noBtn.style.display = 'none';
+            for (let i = 0; i < 70; i++) {
+                setTimeout(() => {
+                    const heart = document.createElement('div');
+                    heart.innerHTML = '❤️';
+                    heart.className = 'heart-rain';
+                    heart.style.left = Math.random() * 100 + 'vw';
+                    heart.style.animationDuration = (Math.random() * 2 + 3) + 's';
+                    heart.style.fontSize = (Math.random() * 20 + 20) + 'px';
+                    document.body.appendChild(heart);
+                    setTimeout(() => heart.remove(), 5000);
+                }, i * 100);
+            }
+        }
+    </script>
+</body>
+</html>

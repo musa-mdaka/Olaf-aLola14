@@ -1,0 +1,6 @@
+{
+  "name": "Olaf'aLola14 — Our Path & Anniversary Magazine",
+  "description": "A digital relationship magazine, timeline, and shared diary celebrating Olaf'aLola14 since February 14, 2026.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
