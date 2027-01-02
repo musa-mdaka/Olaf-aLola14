@@ -249,6 +249,21 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "journalId", "ownerId", "createdByName", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "Circle Chat Message",
+      "description": "Private real-time chat message shared strictly between members of a couple circle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "journalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "journalId", "authorId", "profileId", "authorName", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -307,6 +322,10 @@
     "/journals/{journalId}/frames/{frameId}": {
       "schema": { "$ref": "#/entities/TriptychFrame" },
       "description": "Valentine Archive keepsake frames."
+    },
+    "/journals/{journalId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Private real-time joint chat messages for the couple circle."
     }
   }
 }

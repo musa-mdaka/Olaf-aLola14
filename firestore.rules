@@ -356,6 +356,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidChatMessage(data, journalId, messageId) {
+      return data.keys().hasAll([
+          'id', 'journalId', 'authorId', 'profileId', 'authorName', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'journalId', 'authorId', 'profileId', 'authorName', 'text', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == messageId
+        && isValidId(data.journalId) && data.journalId == journalId
+        && isValidId(data.authorId)
+        && isValidId(data.profileId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
     // --- COLLECTIONS ---
 
     match /users/{userId} {
@@ -696,6 +712,24 @@ service cloud.firestore {
             'section', 'slotIndex', 'title', 'caption', 'dateLabel', 'photoDataUrl', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(journalId) && isValidId(frameId) && isJournalMember(journalId);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(journalId) && isValidId(messageId) && isJournalMember(journalId);
+        allow list: if isValidId(journalId) && isJournalMember(journalId) && existing().journalId == journalId;
+        allow create: if isVerified()
+          && isValidId(journalId)
+          && isValidId(messageId)
+          && isJournalMember(journalId)
+          && isValidChatMessage(incoming(), journalId, messageId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerified()
+          && isValidId(journalId)
+          && isValidId(messageId)
+          && isJournalMember(journalId)
+          && existing().authorId == request.auth.uid;
       }
     }
   }

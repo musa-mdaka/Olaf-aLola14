@@ -1,11 +1,35 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { Heart, ImagePlus, Lock, MailCheck, Pencil, Plus, ShieldCheck, X } from 'lucide-react';
+import { Check, Copy, Heart, ImagePlus, Lock, MailCheck, Pencil, Plus, ShieldCheck, X } from 'lucide-react';
 import { DEFAULT_AVATAR_COLORS } from '../data/starterIssue';
 import { compressImageFile } from '../lib/imageUtils';
 import { normalizeEmail, sanitizeSafeImageUrl } from '../lib/security';
 import type { PartnerProfile } from '../types/journal';
 
-/* ---------- 1. PRIVATE SIGN-IN GATE (GOOGLE + EMAIL + PASSWORD RESET) ---------- */
+const NAME_DRAFT_KEY = 'olaf_auth_name_draft_v1';
+
+function readNameDraft(): { firstName: string; surname: string } {
+  try {
+    const raw = window.localStorage.getItem(NAME_DRAFT_KEY);
+    if (!raw) return { firstName: '', surname: '' };
+    const parsed = JSON.parse(raw) as { firstName?: unknown; surname?: unknown };
+    return {
+      firstName: typeof parsed.firstName === 'string' ? parsed.firstName : '',
+      surname: typeof parsed.surname === 'string' ? parsed.surname : '',
+    };
+  } catch {
+    return { firstName: '', surname: '' };
+  }
+}
+
+function saveNameDraft(firstName: string, surname: string): void {
+  try {
+    window.localStorage.setItem(NAME_DRAFT_KEY, JSON.stringify({ firstName, surname }));
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+}
+
+/* ---------- 1. PRIVATE SIGN-IN GATE (SIGN IN/UP FIRST · GOOGLE · RESET PASSWORD) ---------- */
 export function PrivateSignInGate({
   busy,
   error,
@@ -19,11 +43,13 @@ export function PrivateSignInGate({
   error: string;
   notice?: string;
   onGoogleSignIn: () => Promise<void>;
-  onEmailSignIn: (email: string, password: string) => Promise<void>;
-  onEmailSignUp: (email: string, password: string) => Promise<void>;
+  onEmailSignIn: (email: string, password: string, firstName?: string, surname?: string) => Promise<void>;
+  onEmailSignUp: (email: string, password: string, firstName: string, surname: string) => Promise<void>;
   onPasswordReset: (email: string) => Promise<void>;
 }) {
-  const [authMode, setAuthMode] = useState<'google' | 'signin' | 'signup' | 'reset'>('google');
+  const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'reset'>('signin');
+  const [firstName, setFirstName] = useState(() => readNameDraft().firstName);
+  const [surname, setSurname] = useState(() => readNameDraft().surname);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [hadUppercase, setHadUppercase] = useState(false);
@@ -33,22 +59,36 @@ export function PrivateSignInGate({
     setEmail(raw.toLowerCase());
   };
 
+  const handleFirstNameChange = (value: string) => {
+    setFirstName(value);
+    saveNameDraft(value, surname);
+  };
+
+  const handleSurnameChange = (value: string) => {
+    setSurname(value);
+    saveNameDraft(firstName, value);
+  };
+
   const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleanEmail = normalizeEmail(email);
+    const cleanFirst = firstName.trim();
+    const cleanSurname = surname.trim();
     setEmail(cleanEmail);
     setHadUppercase(false);
+    saveNameDraft(cleanFirst, cleanSurname);
+
     if (authMode === 'signin') {
-      await onEmailSignIn(cleanEmail, password);
+      await onEmailSignIn(cleanEmail, password, cleanFirst, cleanSurname);
     } else if (authMode === 'signup') {
-      await onEmailSignUp(cleanEmail, password);
-    } else if (authMode === 'reset') {
+      await onEmailSignUp(cleanEmail, password, cleanFirst, cleanSurname);
+    } else {
       await onPasswordReset(cleanEmail);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F4] text-[#1A1516] flex flex-col justify-between px-6 py-10">
+    <div className="min-h-screen bg-[#FAF7F4] text-[#1A1516] flex flex-col justify-between px-5 sm:px-6 py-8 sm:py-10">
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between">
         <span className="font-editorial text-2xl font-semibold tracking-tight text-[#1A1516]">
           Olaf&apos;aLola<span className="text-[#9E1B32]">14</span>
@@ -59,95 +99,128 @@ export function PrivateSignInGate({
         </span>
       </header>
 
-      <main className="max-w-2xl w-full mx-auto py-12 text-center space-y-7">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#2B0810] text-[#FAF7F4] mx-auto">
-          <Heart className="w-7 h-7 fill-[#9E1B32] text-[#9E1B32]" />
-        </div>
-
-        <div className="space-y-3">
-          <p className="text-xs font-mono-tabular uppercase tracking-[0.22em] text-[#9E1B32]">
-            Shared Account · Two Profiles · Completely Private
-          </p>
-          <h1 className="font-editorial text-4xl sm:text-6xl font-semibold tracking-tight leading-[1.06] text-balance">
-            A private home for just the two of you.
-          </h1>
-          <p className="text-sm sm:text-base text-[#6B585B] max-w-lg mx-auto leading-relaxed">
-            Sign in with your shared account, pick which partner is stepping in, and keep your memory feed, photo album, bucket list, and love letters locked away from the public web.
-          </p>
-        </div>
-
-        {error && (
-          <p
-            role="alert"
-            className="text-xs font-medium text-[#9E1B32] bg-[#9E1B32]/10 border border-[#9E1B32]/20 rounded-xl px-4 py-3 max-w-md mx-auto"
-          >
-            {error}
-          </p>
-        )}
-
-        {notice && (
-          <p
-            role="status"
-            className="text-xs font-medium text-[#2F5241] bg-[#2F5241]/10 border border-[#2F5241]/20 rounded-xl px-4 py-3 max-w-md mx-auto"
-          >
-            {notice}
-          </p>
-        )}
-
-        {authMode === 'google' ? (
-          <div className="flex flex-col items-center gap-4 pt-1">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onGoogleSignIn()}
-              className="inline-flex items-center justify-center gap-2.5 px-8 py-3.5 rounded-full bg-[#1A1516] text-[#FAF7F4] text-sm font-medium hover:bg-[#9E1B32] transition-colors disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              <span>{busy ? 'Signing in…' : 'Continue with Google'}</span>
-            </button>
-
-            <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-[#6B585B]">
-              <button
-                type="button"
-                onClick={() => setAuthMode('signin')}
-                className="hover:text-[#1A1516] underline underline-offset-4 cursor-pointer"
-              >
-                Use email &amp; password
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => setAuthMode('reset')}
-                className="hover:text-[#9E1B32] cursor-pointer"
-              >
-                Reset password
-              </button>
-            </div>
+      <main className="max-w-md w-full mx-auto py-8 sm:py-10 space-y-6">
+        <div className="text-center space-y-3">
+          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#2B0810] text-[#FAF7F4] mx-auto">
+            <Heart className="w-6 h-6 fill-[#9E1B32] text-[#9E1B32]" />
           </div>
-        ) : (
-          <form
-            onSubmit={handleEmailSubmit}
-            className="max-w-sm w-full mx-auto bg-white border border-[#E6DDD4] rounded-3xl p-6 text-left space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-editorial text-2xl font-semibold text-[#1A1516]">
-                {authMode === 'signin'
-                  ? 'Sign In'
-                  : authMode === 'signup'
-                    ? 'Create Account'
-                    : 'Reset Password'}
-              </h2>
+          <p className="text-[11px] font-mono-tabular uppercase tracking-[0.22em] text-[#9E1B32]">
+            Separate Logins · One Private Circle
+          </p>
+          <h1 className="font-editorial text-4xl sm:text-5xl font-semibold tracking-tight leading-[1.06] text-balance">
+            Step into your private circle.
+          </h1>
+          <p className="text-xs sm:text-sm text-[#6B585B] leading-relaxed">
+            Each partner signs in with their own account to enter the same private couple circle, joint chat room, feed, album, and letters.
+          </p>
+        </div>
+
+        <div className="bg-white border border-[#E6DDD4] rounded-3xl p-6 sm:p-7 shadow-[0_12px_36px_rgba(26,21,22,0.06)] space-y-5">
+          {authMode !== 'reset' && (
+            <div className="grid grid-cols-2 gap-1 p-1 bg-[#F2ECE6] rounded-xl" role="tablist">
               <button
                 type="button"
-                onClick={() => setAuthMode('google')}
-                className="text-xs text-[#6B585B] hover:text-[#1A1516] cursor-pointer"
+                role="tab"
+                aria-selected={authMode === 'signin'}
+                onClick={() => setAuthMode('signin')}
+                className={`py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                  authMode === 'signin'
+                    ? 'bg-white text-[#1A1516] shadow-xs'
+                    : 'text-[#6B585B] hover:text-[#1A1516]'
+                }`}
               >
-                Back
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === 'signup'}
+                onClick={() => setAuthMode('signup')}
+                className={`py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                  authMode === 'signup'
+                    ? 'bg-white text-[#1A1516] shadow-xs'
+                    : 'text-[#6B585B] hover:text-[#1A1516]'
+                }`}
+              >
+                Sign Up
               </button>
             </div>
+          )}
+
+          {error && (
+            <p
+              role="alert"
+              className="text-xs font-medium text-[#9E1B32] bg-[#9E1B32]/10 border border-[#9E1B32]/20 rounded-xl px-3.5 py-2.5"
+            >
+              {error}
+            </p>
+          )}
+
+          {notice && (
+            <p
+              role="status"
+              className="text-xs font-medium text-[#2F5241] bg-[#2F5241]/10 border border-[#2F5241]/20 rounded-xl px-3.5 py-2.5"
+            >
+              {notice}
+            </p>
+          )}
+
+          <form onSubmit={handleEmailSubmit} className="space-y-3.5 text-left">
+            {authMode === 'reset' && (
+              <div className="flex items-center justify-between pb-1">
+                <h2 className="font-editorial text-2xl font-semibold text-[#1A1516]">
+                  Reset Password
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('signin')}
+                  className="text-xs text-[#6B585B] hover:text-[#1A1516] cursor-pointer"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            )}
+
+            {authMode !== 'reset' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="auth-firstname" className="block text-[11px] font-medium text-[#6B585B]">
+                    Username
+                  </label>
+                  <input
+                    id="auth-firstname"
+                    type="text"
+                    autoComplete="given-name"
+                    maxLength={40}
+                    value={firstName}
+                    onChange={(e) => handleFirstNameChange(e.target.value)}
+                    placeholder="First name"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F4] border border-[#D8CDC3] rounded-xl focus:outline-none focus:border-[#9E1B32]"
+                    required={authMode === 'signup'}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="auth-surname" className="block text-[11px] font-medium text-[#6B585B]">
+                    Surname
+                  </label>
+                  <input
+                    id="auth-surname"
+                    type="text"
+                    autoComplete="family-name"
+                    maxLength={40}
+                    value={surname}
+                    onChange={(e) => handleSurnameChange(e.target.value)}
+                    placeholder="Last name"
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F4] border border-[#D8CDC3] rounded-xl focus:outline-none focus:border-[#9E1B32]"
+                    required={authMode === 'signup'}
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="space-y-1">
               <label htmlFor="auth-email" className="block text-[11px] font-medium text-[#6B585B]">
-                Email (automatically lowercased)
+                Email
               </label>
               <input
                 id="auth-email"
@@ -160,7 +233,7 @@ export function PrivateSignInGate({
                 onChange={(e) => handleEmailChange(e.target.value)}
                 onBlur={() => setEmail((v) => normalizeEmail(v))}
                 placeholder="you@example.com"
-                className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F4] border border-[#D8CDC3] rounded-xl"
+                className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F4] border border-[#D8CDC3] rounded-xl focus:outline-none focus:border-[#9E1B32]"
                 required
               />
               {hadUppercase && (
@@ -183,7 +256,7 @@ export function PrivateSignInGate({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={authMode === 'signup' ? '8+ chars, A-Z, a-z, 0-9' : 'Your password'}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F4] border border-[#D8CDC3] rounded-xl"
+                  className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F4] border border-[#D8CDC3] rounded-xl focus:outline-none focus:border-[#9E1B32]"
                   required
                 />
               </div>
@@ -192,7 +265,7 @@ export function PrivateSignInGate({
             <button
               type="submit"
               disabled={busy}
-              className="w-full py-2.5 rounded-full bg-[#1A1516] text-[#FAF7F4] text-xs font-medium hover:bg-[#9E1B32] transition-colors disabled:opacity-60 cursor-pointer"
+              className="w-full py-3 rounded-full bg-[#1A1516] text-[#FAF7F4] text-sm font-medium hover:bg-[#9E1B32] transition-colors disabled:opacity-60 cursor-pointer"
             >
               {busy
                 ? 'Please wait…'
@@ -202,41 +275,44 @@ export function PrivateSignInGate({
                     ? 'Create Account'
                     : 'Send Reset Link'}
             </button>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B585B] pt-1">
-              {authMode === 'signin' && (
-                <>
-                  <button type="button" onClick={() => setAuthMode('signup')} className="hover:text-[#1A1516] cursor-pointer">
-                    Create account
-                  </button>
-                  <button type="button" onClick={() => setAuthMode('reset')} className="hover:text-[#9E1B32] cursor-pointer">
-                    Forgot password?
-                  </button>
-                </>
-              )}
-              {authMode === 'signup' && (
-                <button type="button" onClick={() => setAuthMode('signin')} className="hover:text-[#1A1516] cursor-pointer">
-                  Already have an account? Sign in
-                </button>
-              )}
-              {authMode === 'reset' && (
-                <button type="button" onClick={() => setAuthMode('signin')} className="hover:text-[#1A1516] cursor-pointer">
-                  Return to sign in
-                </button>
-              )}
-            </div>
           </form>
-        )}
 
-        <p className="inline-flex items-center gap-1.5 text-xs text-[#6B585B]">
-          <ShieldCheck className="w-3.5 h-3.5 text-[#9E1B32]" />
-          <span>Nothing inside a couple&apos;s space is ever visible without signing in.</span>
+          {/* Divider separating email form from Google sign-in */}
+          <div className="flex items-center gap-3">
+            <span className="h-px flex-1 bg-[#E6DDD4]" />
+            <span className="text-[11px] uppercase tracking-[0.18em] text-[#8C7A7D]">or</span>
+            <span className="h-px flex-1 bg-[#E6DDD4]" />
+          </div>
+
+          <div className="space-y-3 text-center">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onGoogleSignIn()}
+              className="w-full py-3 rounded-full border border-[#D8CDC3] bg-[#FAF7F4] hover:border-[#1A1516] hover:bg-white text-sm font-medium text-[#1A1516] transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              {busy ? 'Signing in…' : 'Continue with Google'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuthMode(authMode === 'reset' ? 'signin' : 'reset')}
+              className="text-xs text-[#6B585B] hover:text-[#9E1B32] underline underline-offset-4 cursor-pointer"
+            >
+              {authMode === 'reset' ? 'Return to Sign In' : 'Reset password'}
+            </button>
+          </div>
+        </div>
+
+        <p className="flex items-center justify-center gap-1.5 text-xs text-[#6B585B]">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#9E1B32] shrink-0" />
+          <span>Only members of your private circle can see your space.</span>
         </p>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto pt-8 border-t border-[#E6DDD4] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#6B585B]">
+      <footer className="max-w-5xl w-full mx-auto pt-6 border-t border-[#E6DDD4] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#6B585B]">
         <span>Built for couples worldwide</span>
-        <span className="font-mono-tabular">Feeds · Albums · Bucket Lists · Letters</span>
+        <span className="font-mono-tabular">Circle Chat · Feeds · Albums · Letters</span>
       </footer>
     </div>
   );
@@ -306,12 +382,14 @@ export function EmailVerificationGate({
 export function CoupleOnboarding({
   isChef,
   userEmail,
+  defaultDisplayName,
   onCreateSpace,
   onJoinByInvite,
   onSignOut,
 }: {
   isChef: boolean;
   userEmail?: string | null;
+  defaultDisplayName?: string;
   onCreateSpace: (params: {
     coupleName: string;
     tagline: string;
@@ -322,6 +400,7 @@ export function CoupleOnboarding({
   onJoinByInvite: (code: string, nickname: string) => Promise<void>;
   onSignOut: () => Promise<void>;
 }) {
+  const initialFirst = (defaultDisplayName || '').trim().split(/\s+/)[0] || '';
   const [mode, setMode] = useState<'create' | 'join'>('create');
   const [coupleName, setCoupleName] = useState(isChef ? "Olaf'aLola14" : '');
   const [tagline, setTagline] = useState(
@@ -330,12 +409,12 @@ export function CoupleOnboarding({
       : 'Our private archive of favorite moments, dates, and letters.',
   );
   const [startDate, setStartDate] = useState(isChef ? '2026-02-14' : new Date().toISOString().slice(0, 10));
-  const [p1Name, setP1Name] = useState(isChef ? 'Olaf' : '');
+  const [p1Name, setP1Name] = useState(isChef ? 'Olaf' : initialFirst);
   const [p1Role, setP1Role] = useState(isChef ? 'Boyfriend' : 'First');
   const [p2Name, setP2Name] = useState(isChef ? 'Lola' : '');
   const [p2Role, setP2Role] = useState(isChef ? 'Girlfriend' : 'Second');
   const [inviteCode, setInviteCode] = useState('');
-  const [joinNickname, setJoinNickname] = useState('');
+  const [joinNickname, setJoinNickname] = useState(initialFirst);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -405,7 +484,7 @@ export function CoupleOnboarding({
               mode === 'create' ? 'bg-white text-[#1A1516] shadow-xs' : 'text-[#6B585B]'
             }`}
           >
-            Start New Space
+            Create a Circle
           </button>
           <button
             type="button"
@@ -414,7 +493,7 @@ export function CoupleOnboarding({
               mode === 'join' ? 'bg-white text-[#1A1516] shadow-xs' : 'text-[#6B585B]'
             }`}
           >
-            Join with Invite Code
+            Join Partner&apos;s Circle
           </button>
         </div>
 
@@ -515,11 +594,17 @@ export function CoupleOnboarding({
               disabled={busy}
               className="w-full py-3 rounded-full bg-[#1A1516] text-white text-sm font-medium hover:bg-[#9E1B32] transition-colors disabled:opacity-60 cursor-pointer"
             >
-              {busy ? 'Creating your private space…' : 'Create Our Private Space'}
+              {busy ? 'Creating your private circle…' : 'Create Our Private Circle'}
             </button>
+            <p className="text-[11px] text-center text-[#6B585B]">
+              After creating your circle, share its Invite Code from Chat or Settings so your partner can join with their own account.
+            </p>
           </form>
         ) : (
           <form onSubmit={handleJoin} className="space-y-4">
+            <p className="text-xs text-[#6B585B] leading-relaxed">
+              Enter the Circle Invite Code your partner generated inside their Chat Room or Settings to step into the same private circle.
+            </p>
             <div>
               <label className="block text-xs font-medium text-[#6B585B] mb-1">Your Name</label>
               <input
@@ -533,7 +618,7 @@ export function CoupleOnboarding({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#6B585B] mb-1">Invite Code</label>
+              <label className="block text-xs font-medium text-[#6B585B] mb-1">Circle Invite Code</label>
               <input
                 type="text"
                 maxLength={32}
@@ -549,7 +634,7 @@ export function CoupleOnboarding({
               disabled={busy}
               className="w-full py-3 rounded-full bg-[#1A1516] text-white text-sm font-medium hover:bg-[#9E1B32] transition-colors disabled:opacity-60 cursor-pointer"
             >
-              {busy ? 'Joining…' : 'Join Partner Space'}
+              {busy ? 'Joining circle…' : 'Join Private Circle'}
             </button>
           </form>
         )}
@@ -561,6 +646,8 @@ export function CoupleOnboarding({
 /* ---------- 3. NETFLIX-STYLE PARTNER PROFILE PICKER ---------- */
 export function PartnerProfilePicker({
   coupleName,
+  journalId,
+  memberCount,
   profiles,
   onSelect,
   onEditProfile,
@@ -568,6 +655,8 @@ export function PartnerProfilePicker({
   onSignOut,
 }: {
   coupleName: string;
+  journalId?: string;
+  memberCount?: number;
   profiles: PartnerProfile[];
   onSelect: (profile: PartnerProfile) => void;
   onEditProfile: (profile: PartnerProfile) => void;
@@ -575,6 +664,18 @@ export function PartnerProfilePicker({
   onSignOut: () => Promise<void>;
 }) {
   const [manageMode, setManageMode] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+
+  const handleCopyCircleId = async () => {
+    if (!journalId) return;
+    try {
+      await navigator.clipboard.writeText(journalId);
+      setCopiedId(true);
+      window.setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#1A1516] text-[#FAF7F4] flex flex-col justify-between px-6 py-10">
@@ -592,13 +693,32 @@ export function PartnerProfilePicker({
       </header>
 
       <main className="max-w-4xl w-full mx-auto py-12 text-center space-y-10">
-        <div className="space-y-2">
+        <div className="space-y-3">
           <p className="text-xs font-mono-tabular uppercase tracking-[0.22em] text-[#DFC8CC]">
-            Private Couple Account
+            Private Couple Circle
           </p>
           <h1 className="font-editorial text-4xl sm:text-6xl font-medium tracking-tight">
             {manageMode ? 'Manage Profiles' : "Who's stepping in?"}
           </h1>
+          {journalId && (
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/8 border border-white/15 text-[11px] text-[#DFC8CC]">
+              <span>Circle ID:</span>
+              <code className="font-mono-tabular text-[#FAF7F4] max-w-[160px] truncate">{journalId}</code>
+              <button
+                type="button"
+                onClick={() => void handleCopyCircleId()}
+                className="inline-flex items-center gap-1 text-[#FAF7F4] hover:text-[#DFC8CC] cursor-pointer"
+              >
+                {copiedId ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedId ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+          )}
+          {typeof memberCount === 'number' && memberCount < 2 && (
+            <p className="text-[11px] text-[#B89FA3]">
+              Partner can join with their own email using an invite code from Chat or Settings.
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-start justify-center gap-8 sm:gap-12">

@@ -186,6 +186,7 @@ export function SpaceSettingsModal({
   const [startDate, setStartDate] = useState(journal.startDate);
   const [generatedCode, setGeneratedCode] = useState('');
   const [copied, setCopied] = useState(false);
+  const [copiedCircleId, setCopiedCircleId] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -221,6 +222,12 @@ export function SpaceSettingsModal({
     await navigator.clipboard.writeText(generatedCode);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  const copyCircleId = async () => {
+    await navigator.clipboard.writeText(journal.id);
+    setCopiedCircleId(true);
+    window.setTimeout(() => setCopiedCircleId(false), 2000);
   };
 
   return (
@@ -314,10 +321,25 @@ export function SpaceSettingsModal({
         </form>
 
         <div className="pt-4 border-t border-[#E6DDD4] space-y-3">
+          <div className="flex items-center justify-between gap-2 p-3 bg-white border border-[#E6DDD4] rounded-xl text-xs">
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-wider text-[#6B585B]">Private Circle ID</p>
+              <p className="font-mono-tabular text-[#1A1516] truncate">{journal.id}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void copyCircleId()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F2ECE6] text-[11px] font-medium cursor-pointer shrink-0"
+            >
+              {copiedCircleId ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+              <span>{copiedCircleId ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1A1516]">
               <Users className="w-4 h-4 text-[#9E1B32]" />
-              Linked Accounts ({members.length})
+              Circle Members ({members.length})
             </span>
             {isOwner && (
               <button
@@ -344,7 +366,7 @@ export function SpaceSettingsModal({
           {generatedCode && (
             <div className="p-3 bg-white border border-[#9E1B32]/40 rounded-xl flex items-center justify-between gap-2">
               <div>
-                <p className="text-[11px] text-[#6B585B]">Optional second-account invite code:</p>
+                <p className="text-[11px] text-[#6B585B]">Share with your partner so they can join with their own account:</p>
                 <p className="font-mono-tabular text-base font-semibold text-[#9E1B32]">{generatedCode}</p>
               </div>
               <button

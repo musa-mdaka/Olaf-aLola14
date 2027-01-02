@@ -1,0 +1,8 @@
+/.env* /404.html 404!
+/.git* /404.html 404!
+/firestore.rules /404.html 404!
+/firestore.indexes.json /404.html 404!
+/firebase.json /404.html 404!
+/firebase-applet-config.json /404.html 404!
+/package.json /404.html 404!
+/* /index.html 200

@@ -11,6 +11,7 @@ import {
 } from './components/AuthGate';
 import { BottomPillNav } from './components/BottomPillNav';
 import { BucketListSection } from './components/BucketListSection';
+import { ChatRoomSection } from './components/ChatRoomSection';
 import { CookbookSection } from './components/CookbookSection';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeFeedSection } from './components/HomeFeedSection';
@@ -26,6 +27,7 @@ import {
   createPartnerInvite,
   deleteAlbumPhoto,
   deleteBucketItem,
+  deleteChatMessage,
   deleteCookbookDish,
   deleteDishComment,
   deleteFavoriteThing,
@@ -46,10 +48,12 @@ import {
   saveFrame,
   saveLetter,
   savePartnerProfile,
+  sendChatMessage,
   signInWithEmail,
   signInWithGoogle,
   signOutUser,
   signUpWithEmail,
+  subscribeToChatMessages,
   subscribeToCoupleSpace,
   togglePostReaction,
   updateJournalMeta,
@@ -60,6 +64,7 @@ import type {
   AlbumPhoto,
   AppTab,
   BucketItem,
+  ChatMessage,
   CookbookDish,
   FavoriteThing,
   FeedPost,
@@ -77,6 +82,7 @@ function AppInner() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
+  const [authDisplayName, setAuthDisplayName] = useState('');
 
   const [loadingSpace, setLoadingSpace] = useState(false);
   const [journal, setJournal] = useState<Journal | null>(null);
@@ -89,6 +95,7 @@ function AppInner() {
   const [letters, setLetters] = useState<LoveLetter[]>([]);
   const [frames, setFrames] = useState<TriptychFrame[]>([]);
   const [cookbook, setCookbook] = useState<CookbookDish[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
 
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
   const [editingProfile, setEditingProfile] = useState<PartnerProfile | null>(null);
@@ -129,6 +136,7 @@ function AppInner() {
     setLetters([]);
     setFrames([]);
     setCookbook([]);
+    setMessages([]);
     seededRef.current = null;
   };
 
@@ -201,6 +209,12 @@ function AppInner() {
     });
   }, [user, isVerifiedUser, journal?.id, showCookbook]);
 
+  // Real-time private couple circle chat room subscription
+  useEffect(() => {
+    if (!user || !isVerifiedUser || !journal?.id) return;
+    return subscribeToChatMessages(journal.id, setMessages);
+  }, [user, isVerifiedUser, journal?.id]);
+
   // If a non-chef user somehow lands on BBB tab, bounce back to Home
   useEffect(() => {
     if (activeTab === 'bbb' && !showCookbook) {
@@ -236,12 +250,21 @@ function AppInner() {
     }
   };
 
-  const handleEmailSignIn = async (email: string, password: string) => {
+  const handleEmailSignIn = async (
+    email: string,
+    password: string,
+    firstName?: string,
+    surname?: string,
+  ) => {
     setAuthBusy(true);
     setAuthError('');
     setAuthNotice('');
     try {
-      await signInWithEmail(email, password);
+      const signedIn = await signInWithEmail(email, password, firstName, surname);
+      const combined = [firstName?.trim(), surname?.trim()].filter(Boolean).join(' ');
+      if (combined || signedIn.displayName) {
+        setAuthDisplayName(combined || signedIn.displayName || '');
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
@@ -249,12 +272,18 @@ function AppInner() {
     }
   };
 
-  const handleEmailSignUp = async (email: string, password: string) => {
+  const handleEmailSignUp = async (
+    email: string,
+    password: string,
+    firstName: string,
+    surname: string,
+  ) => {
     setAuthBusy(true);
     setAuthError('');
     setAuthNotice('');
     try {
-      await signUpWithEmail(email, password);
+      const created = await signUpWithEmail(email, password, firstName, surname);
+      setAuthDisplayName([firstName.trim(), surname.trim()].filter(Boolean).join(' ') || created.displayName || '');
       setAuthNotice('Account created. Check your inbox to verify your email.');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to create account.');
@@ -392,16 +421,17 @@ function AppInner() {
       <CoupleOnboarding
         isChef={showCookbook}
         userEmail={user.email}
+        defaultDisplayName={authDisplayName || user.displayName || ''}
         onCreateSpace={async (params) => {
           const created = await createCoupleSpace({ user, ...params });
           seededRef.current = created.id;
           setJournal(created);
-          notify('Your private couple space is ready.');
+          notify('Your private couple circle is ready.');
         }}
         onJoinByInvite={async (code, nickname) => {
           const joined = await joinJournalByInvite(user, code, nickname);
           setJournal(joined);
-          notify('Joined your partner space.');
+          notify('Joined your partner circle.');
         }}
         onSignOut={handleSignOut}
       />
@@ -414,6 +444,8 @@ function AppInner() {
       <>
         <PartnerProfilePicker
           coupleName={journal.coupleName}
+          journalId={journal.id}
+          memberCount={members.length}
           profiles={profiles}
           onSelect={(p) => {
             setActiveProfileId(p.id);
@@ -616,6 +648,50 @@ function AppInner() {
               onEditFrame={(frame) => setEditingFrame(frame)}
             />
           </>
+        )}
+
+        {activeTab === 'chat' && (
+          <ChatRoomSection
+            journal={journal}
+            members={members}
+            activeProfile={activeProfile}
+            currentUserId={user.uid}
+            messages={messages}
+            isOwner={journal.ownerId === user.uid}
+            onSendMessage={async (text) => {
+              const tempId = `temp_${Date.now().toString(36)}`;
+              const optimistic: ChatMessage = {
+                id: tempId,
+                journalId: journal.id,
+                authorId: user.uid,
+                profileId: activeProfile.id,
+                authorName: activeProfile.displayName,
+                text,
+              };
+              setMessages((prev) => [...prev, optimistic]);
+              try {
+                await sendChatMessage(journal.id, user.uid, activeProfile, text);
+                setMessages((prev) => prev.filter((m) => m.id !== tempId));
+              } catch (err) {
+                setMessages((prev) => prev.filter((m) => m.id !== tempId));
+                throw err;
+              }
+            }}
+            onDeleteMessage={async (messageId) => {
+              const previous = messages;
+              setMessages((prev) => prev.filter((m) => m.id !== messageId));
+              try {
+                await deleteChatMessage(journal.id, messageId);
+              } catch (err) {
+                setMessages(previous);
+                notify(err instanceof Error ? err.message : 'Could not delete message.');
+              }
+            }}
+            onGenerateInvite={async () => {
+              const invite = await createPartnerInvite(journal.id, user.uid, activeProfile.displayName);
+              return invite.code;
+            }}
+          />
         )}
 
         {activeTab === 'album' && (

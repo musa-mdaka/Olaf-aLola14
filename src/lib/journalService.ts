@@ -5,6 +5,7 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -37,6 +38,7 @@ import {
 import type {
   AlbumPhoto,
   BucketItem,
+  ChatMessage,
   CookbookDish,
   DishComment,
   FavoriteThing,
@@ -108,7 +110,18 @@ export async function signInWithGoogle(): Promise<User> {
   }
 }
 
-export async function signInWithEmail(rawEmail: string, password: string): Promise<User> {
+function buildFullName(firstName?: string, surname?: string): string {
+  const first = sanitizeText(firstName || '', 40);
+  const last = sanitizeText(surname || '', 40);
+  return sanitizeText([first, last].filter(Boolean).join(' '), 80);
+}
+
+export async function signInWithEmail(
+  rawEmail: string,
+  password: string,
+  firstName?: string,
+  surname?: string,
+): Promise<User> {
   const email = normalizeEmail(rawEmail);
   if (!isValidEmail(email)) {
     throw new Error('Please enter a valid email address.');
@@ -122,16 +135,32 @@ export async function signInWithEmail(rawEmail: string, password: string): Promi
   }
   try {
     const result = await signInWithEmailAndPassword(auth, email, password);
+    const fullName = buildFullName(firstName, surname);
+    if (fullName && fullName !== result.user.displayName) {
+      await updateProfile(result.user, { displayName: fullName }).catch(() => {
+        // Non-blocking profile display name sync on sign-in
+      });
+    }
     return result.user;
   } catch (err) {
     throw new Error(getSafeAuthErrorMessage(err, 'signin'));
   }
 }
 
-export async function signUpWithEmail(rawEmail: string, password: string): Promise<User> {
+export async function signUpWithEmail(
+  rawEmail: string,
+  password: string,
+  firstName?: string,
+  surname?: string,
+): Promise<User> {
   const email = normalizeEmail(rawEmail);
   if (!isValidEmail(email)) {
     throw new Error('Please enter a valid email address.');
+  }
+  const cleanFirst = sanitizeText(firstName || '', 40);
+  const cleanSurname = sanitizeText(surname || '', 40);
+  if (!cleanFirst || !cleanSurname) {
+    throw new Error('Please enter both your username (first name) and surname.');
   }
   const pwError = validatePasswordStrength(password);
   if (pwError) {
@@ -143,6 +172,10 @@ export async function signUpWithEmail(rawEmail: string, password: string): Promi
   }
   try {
     const result = await createUserWithEmailAndPassword(auth, email, password);
+    const fullName = buildFullName(cleanFirst, cleanSurname);
+    if (fullName) {
+      await updateProfile(result.user, { displayName: fullName });
+    }
     await sendEmailVerification(result.user);
     return result.user;
   } catch (err) {
@@ -1476,5 +1509,91 @@ export async function updateJournalMeta(
     invalidateCache(`journal_${cleanJournalId}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `journals/${cleanJournalId}`);
+  }
+}
+
+/* ---- PRIVATE COUPLE CIRCLE CHAT ROOM ---- */
+function toEpochMillis(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'number') return val;
+  if (typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if (typeof val === 'object' && 'seconds' in val && typeof (val as { seconds: number }).seconds === 'number') {
+    return (val as { seconds: number }).seconds * 1000;
+  }
+  return 0;
+}
+
+export function subscribeToChatMessages(
+  journalId: string,
+  onMessages: (messages: ChatMessage[]) => void,
+): () => void {
+  const cleanJournalId = sanitizeId(journalId);
+  const cacheKey = `chat_${cleanJournalId}`;
+  const cached = getCached<ChatMessage[]>(cacheKey);
+  if (cached) onMessages(cached);
+
+  const q = query(
+    collection(db, 'journals', cleanJournalId, 'messages'),
+    where('journalId', '==', cleanJournalId),
+    limit(150),
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as ChatMessage);
+      list.sort((a, b) => {
+        const diff = toEpochMillis(a.createdAt) - toEpochMillis(b.createdAt);
+        return diff !== 0 ? diff : a.id.localeCompare(b.id);
+      });
+      setCached(cacheKey, list, CACHE_TTL.comments, false);
+      onMessages(list);
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, `journals/${cleanJournalId}/messages`),
+  );
+}
+
+export async function sendChatMessage(
+  journalId: string,
+  authorUid: string,
+  profile: PartnerProfile,
+  text: string,
+): Promise<string> {
+  const cleanText = sanitizeMultilineText(text, 2000);
+  if (!cleanText) {
+    throw new Error('Please write a message first.');
+  }
+  const gate = checkClientRateLimit('send_chat_message', 30, 60_000);
+  if (!gate.allowed) {
+    throw new Error(`Sending too fast. Wait ${gate.retryAfterSec}s and try again.`);
+  }
+
+  const cleanJournalId = sanitizeId(journalId);
+  const messageId = generateId('msg');
+  try {
+    await setDoc(doc(db, 'journals', cleanJournalId, 'messages', messageId), {
+      id: messageId,
+      journalId: cleanJournalId,
+      authorId: sanitizeId(authorUid),
+      profileId: sanitizeId(profile.id),
+      authorName: sanitizeText(profile.displayName, 50) || 'Partner',
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+    return messageId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `journals/${cleanJournalId}/messages/${messageId}`);
+  }
+}
+
+export async function deleteChatMessage(journalId: string, messageId: string): Promise<void> {
+  const cleanJournalId = sanitizeId(journalId);
+  const cleanMessageId = sanitizeId(messageId);
+  try {
+    await deleteDoc(doc(db, 'journals', cleanJournalId, 'messages', cleanMessageId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `journals/${cleanJournalId}/messages/${cleanMessageId}`);
   }
 }

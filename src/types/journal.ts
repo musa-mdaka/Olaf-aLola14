@@ -2,7 +2,7 @@ export type FrameSection = 'cover' | 'choose' | 'keepsake';
 export type ReactionKey = 'heart' | 'laugh' | 'fire' | 'soft';
 export type AlbumSubject = 'partner1' | 'partner2' | 'together';
 export type DishStatus = 'cooked' | 'wishlist';
-export type AppTab = 'home' | 'album' | 'bucket' | 'letters' | 'bbb';
+export type AppTab = 'home' | 'chat' | 'album' | 'bucket' | 'letters' | 'bbb';
 
 export interface UserProfile {
   uid: string;
@@ -189,4 +189,14 @@ export interface TriptychFrame {
   photoDataUrl: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface ChatMessage {
+  id: string;
+  journalId: string;
+  authorId: string;
+  profileId: string;
+  authorName: string;
+  text: string;
+  createdAt?: unknown;
 }
