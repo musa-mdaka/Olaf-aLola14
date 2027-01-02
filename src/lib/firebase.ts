@@ -3,8 +3,12 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 
+const apiKey = (import.meta.env.VITE_FIREBASE_API_KEY || '').trim();
+
+export const isFirebaseConfigured = Boolean(apiKey);
+
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyBKxcEZBm5K7wYUwJeIUm7uH_JCkGNR_-c',
+  apiKey: apiKey || 'unconfigured',
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'olaf-alola14.firebaseapp.com',
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'olaf-alola14',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'olaf-alola14.firebasestorage.app',
@@ -27,7 +31,7 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export let analytics: Analytics | null = null;
-if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
+if (typeof window !== 'undefined' && isFirebaseConfigured && firebaseConfig.measurementId) {
   void isAnalyticsSupported()
     .then((supported) => {
       if (supported) {
@@ -97,6 +101,7 @@ export function handleFirestoreError(
 }
 
 async function testConnection(): Promise<void> {
+  if (!isFirebaseConfigured) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {

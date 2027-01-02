@@ -18,7 +18,7 @@ import { KeepsakeSection } from './components/KeepsakeSection';
 import { LettersSection } from './components/LettersSection';
 import { FrameEditorModal, SpaceSettingsModal } from './components/Modals';
 import { isChefEmail } from './data/starterIssue';
-import { auth } from './lib/firebase';
+import { auth, isFirebaseConfigured } from './lib/firebase';
 import {
   addDishComment,
   addPostComment,
@@ -159,6 +159,10 @@ function AppInner() {
 
   // Auth listener
   useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setAuthReady(true);
+      return;
+    }
     return onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -320,6 +324,23 @@ function AppInner() {
     setActiveProfileId(null);
     setActiveTab('home');
   };
+
+  /* ---------- MISSING ENV VAR CONFIG ---------- */
+  if (!isFirebaseConfigured) {
+    return (
+      <div className="min-h-screen bg-[#FAF7F4] text-[#1A1516] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-[#E6DDD4] rounded-3xl p-8 text-center space-y-3">
+          <p className="font-editorial text-3xl text-[#1A1516]">
+            Olaf&apos;aLola<span className="text-[#9E1B32]">14</span>
+          </p>
+          <p className="text-sm font-medium text-[#1A1516]">Configuration needed</p>
+          <p className="text-xs text-[#6B585B] leading-relaxed">
+            Set <span className="font-mono-tabular">VITE_FIREBASE_API_KEY</span> in your environment variables and redeploy to connect this app to Firebase.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   /* ---------- LOADING STATE ---------- */
   if (!authReady || loadingSpace) {

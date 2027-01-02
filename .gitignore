@@ -10,4 +10,6 @@ coverage/
 .firebase/
 firebase-debug.log*
 firestore-debug.log*
+firebase-applet-config.json
+
 
