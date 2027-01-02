@@ -1,0 +1,125 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "journals",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "posts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "memoryDate", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "comments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "postId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "comments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "dishId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "favThings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "sortOrder", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "album",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "takenDate", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "album",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "subject", "order": "ASCENDING" },
+        { "fieldPath": "takenDate", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "album",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "isFavorite", "order": "ASCENDING" },
+        { "fieldPath": "takenDate", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "bucket",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "sortOrder", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "bucket",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "completed", "order": "ASCENDING" },
+        { "fieldPath": "sortOrder", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cookbook",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "dateCooked", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cookbook",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "dateCooked", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "letters",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "isPinned", "order": "DESCENDING" },
+        { "fieldPath": "writtenDate", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "frames",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "journalId", "order": "ASCENDING" },
+        { "fieldPath": "section", "order": "ASCENDING" },
+        { "fieldPath": "slotIndex", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

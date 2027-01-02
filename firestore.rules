@@ -100,6 +100,30 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidHexColor(c) {
+      return c is string && c.size() >= 4 && c.size() <= 9 && c.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+
+    function isSafeMediaUrl(url, maxLen) {
+      return url is string
+        && url.size() <= maxLen
+        && (
+          url.size() == 0
+          || (url.matches('^/(assets|src/assets)/[a-zA-Z0-9_./\\-()%]+$') && !url.matches('.*\\.\\..*'))
+          || url.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
+    function isValidReactionList(list) {
+      return list is list && list.size() <= 10
+        && (list.size() == 0 || (list[0] is string && list[0].size() >= 1 && list[0].size() <= 64 && list[0].matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function isValidIngredientList(list) {
+      return list is list && list.size() <= 50
+        && (list.size() == 0 || (list[0] is string && list[0].size() >= 1 && list[0].size() <= 120));
+    }
+
     function isValidPartnerProfile(data, journalId, profileId) {
       return data.keys().hasAll([
           'id', 'journalId', 'ownerId', 'displayName', 'roleLabel', 'bio',
@@ -117,8 +141,8 @@ service cloud.firestore {
         && data.bio is string && data.bio.size() <= 260
         && data.favoriteNote is string && data.favoriteNote.size() <= 160
         && data.birthday is string && data.birthday.size() <= 20
-        && data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 16
-        && data.avatarDataUrl is string && data.avatarDataUrl.size() <= 260000
+        && isValidHexColor(data.avatarColor)
+        && isSafeMediaUrl(data.avatarDataUrl, 260000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -127,10 +151,10 @@ service cloud.firestore {
       return r is map
         && r.keys().hasAll(['heart', 'laugh', 'fire', 'soft'])
         && r.keys().hasOnly(['heart', 'laugh', 'fire', 'soft'])
-        && r.heart is list && r.heart.size() <= 10
-        && r.laugh is list && r.laugh.size() <= 10
-        && r.fire is list && r.fire.size() <= 10
-        && r.soft is list && r.soft.size() <= 10;
+        && isValidReactionList(r.heart)
+        && isValidReactionList(r.laugh)
+        && isValidReactionList(r.fire)
+        && isValidReactionList(r.soft);
     }
 
     function isValidFeedPost(data, journalId, postId) {
@@ -151,7 +175,7 @@ service cloud.firestore {
         && data.location is string && data.location.size() <= 80
         && isValidDateStr(data.memoryDate)
         && data.mood is string && data.mood.size() <= 40
-        && data.mediaDataUrl is string && data.mediaDataUrl.size() <= 300000
+        && isSafeMediaUrl(data.mediaDataUrl, 300000)
         && isValidReactions(data.reactions)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -190,7 +214,7 @@ service cloud.firestore {
         && data.aboutName is string && data.aboutName.size() >= 1 && data.aboutName.size() <= 50
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.note is string && data.note.size() <= 280
-        && data.photoDataUrl is string && data.photoDataUrl.size() <= 260000
+        && isSafeMediaUrl(data.photoDataUrl, 260000)
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 9999
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -213,7 +237,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.caption is string && data.caption.size() <= 280
         && isValidDateStr(data.takenDate)
-        && data.photoDataUrl is string && data.photoDataUrl.size() <= 300000
+        && isSafeMediaUrl(data.photoDataUrl, 300000)
         && data.isFavorite is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -236,7 +260,7 @@ service cloud.firestore {
         && data.completed is bool
         && isValidOptionalDateStr(data.completedDate)
         && data.thoughts is string && data.thoughts.size() <= 1500
-        && data.photoDataUrl is string && data.photoDataUrl.size() <= 260000
+        && isSafeMediaUrl(data.photoDataUrl, 260000)
         && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 50
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 9999
         && data.createdAt is timestamp
@@ -258,11 +282,10 @@ service cloud.firestore {
         && isValidId(data.journalId) && data.journalId == journalId
         && isValidId(data.authorId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.ingredients is list && data.ingredients.size() <= 50
-        && (data.ingredients.size() == 0 || data.ingredients[0] is string)
+        && isValidIngredientList(data.ingredients)
         && data.instructions is string && data.instructions.size() <= 4000
         && isValidOptionalDateStr(data.dateCooked)
-        && data.photoDataUrl is string && data.photoDataUrl.size() <= 300000
+        && isSafeMediaUrl(data.photoDataUrl, 300000)
         && data.partner1Rating is number && data.partner1Rating >= 0 && data.partner1Rating <= 5
         && data.partner2Rating is number && data.partner2Rating >= 0 && data.partner2Rating <= 5
         && data.status in ['cooked', 'wishlist']
@@ -305,7 +328,7 @@ service cloud.firestore {
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 8000
         && data.occasion is string && data.occasion.size() <= 80
         && isValidDateStr(data.writtenDate)
-        && (!('mediaDataUrl' in data) || (data.mediaDataUrl is string && data.mediaDataUrl.size() <= 260000))
+        && (!('mediaDataUrl' in data) || isSafeMediaUrl(data.mediaDataUrl, 260000))
         && data.isPinned is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -328,7 +351,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
         && data.caption is string && data.caption.size() <= 200
         && data.dateLabel is string && data.dateLabel.size() <= 50
-        && data.photoDataUrl is string && data.photoDataUrl.size() <= 260000
+        && isSafeMediaUrl(data.photoDataUrl, 260000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -357,7 +380,7 @@ service cloud.firestore {
     }
 
     match /invites/{inviteCode} {
-      allow get: if isSignedIn() && isValidId(inviteCode) && inviteCode.size() >= 6 && inviteCode.size() <= 32;
+      allow get: if isVerified() && isValidId(inviteCode) && inviteCode.size() >= 6 && inviteCode.size() <= 32;
       allow list: if false;
       allow create: if isVerified()
         && isValidId(inviteCode)

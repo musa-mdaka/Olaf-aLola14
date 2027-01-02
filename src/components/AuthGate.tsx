@@ -1,19 +1,52 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { Heart, ImagePlus, Lock, Pencil, Plus, X } from 'lucide-react';
+import { Heart, ImagePlus, Lock, MailCheck, Pencil, Plus, ShieldCheck, X } from 'lucide-react';
 import { DEFAULT_AVATAR_COLORS } from '../data/starterIssue';
 import { compressImageFile } from '../lib/imageUtils';
+import { normalizeEmail, sanitizeSafeImageUrl } from '../lib/security';
 import type { PartnerProfile } from '../types/journal';
 
-/* ---------- 1. PRIVATE SIGN-IN GATE (NO COUPLE DATA EXPOSED) ---------- */
+/* ---------- 1. PRIVATE SIGN-IN GATE (GOOGLE + EMAIL + PASSWORD RESET) ---------- */
 export function PrivateSignInGate({
   busy,
   error,
-  onSignIn,
+  notice,
+  onGoogleSignIn,
+  onEmailSignIn,
+  onEmailSignUp,
+  onPasswordReset,
 }: {
   busy: boolean;
   error: string;
-  onSignIn: () => Promise<void>;
+  notice?: string;
+  onGoogleSignIn: () => Promise<void>;
+  onEmailSignIn: (email: string, password: string) => Promise<void>;
+  onEmailSignUp: (email: string, password: string) => Promise<void>;
+  onPasswordReset: (email: string) => Promise<void>;
 }) {
+  const [authMode, setAuthMode] = useState<'google' | 'signin' | 'signup' | 'reset'>('google');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [hadUppercase, setHadUppercase] = useState(false);
+
+  const handleEmailChange = (raw: string) => {
+    setHadUppercase(/[A-Z]/.test(raw));
+    setEmail(raw.toLowerCase());
+  };
+
+  const handleEmailSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = normalizeEmail(email);
+    setEmail(cleanEmail);
+    setHadUppercase(false);
+    if (authMode === 'signin') {
+      await onEmailSignIn(cleanEmail, password);
+    } else if (authMode === 'signup') {
+      await onEmailSignUp(cleanEmail, password);
+    } else if (authMode === 'reset') {
+      await onPasswordReset(cleanEmail);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#FAF7F4] text-[#1A1516] flex flex-col justify-between px-6 py-10">
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between">
@@ -26,12 +59,12 @@ export function PrivateSignInGate({
         </span>
       </header>
 
-      <main className="max-w-2xl w-full mx-auto py-16 text-center space-y-8">
+      <main className="max-w-2xl w-full mx-auto py-12 text-center space-y-7">
         <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[#2B0810] text-[#FAF7F4] mx-auto">
           <Heart className="w-7 h-7 fill-[#9E1B32] text-[#9E1B32]" />
         </div>
 
-        <div className="space-y-4">
+        <div className="space-y-3">
           <p className="text-xs font-mono-tabular uppercase tracking-[0.22em] text-[#9E1B32]">
             Shared Account · Two Profiles · Completely Private
           </p>
@@ -44,30 +77,227 @@ export function PrivateSignInGate({
         </div>
 
         {error && (
-          <p className="text-xs font-medium text-[#9E1B32] bg-[#9E1B32]/10 border border-[#9E1B32]/20 rounded-xl px-4 py-3 max-w-md mx-auto">
+          <p
+            role="alert"
+            className="text-xs font-medium text-[#9E1B32] bg-[#9E1B32]/10 border border-[#9E1B32]/20 rounded-xl px-4 py-3 max-w-md mx-auto"
+          >
             {error}
           </p>
         )}
 
-        <div className="flex flex-col items-center gap-4 pt-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void onSignIn()}
-            className="inline-flex items-center justify-center gap-2.5 px-8 py-3.5 rounded-full bg-[#1A1516] text-[#FAF7F4] text-sm font-medium hover:bg-[#9E1B32] transition-colors disabled:opacity-60 cursor-pointer whitespace-nowrap"
+        {notice && (
+          <p
+            role="status"
+            className="text-xs font-medium text-[#2F5241] bg-[#2F5241]/10 border border-[#2F5241]/20 rounded-xl px-4 py-3 max-w-md mx-auto"
           >
-            <span>{busy ? 'Signing in…' : 'Continue with Google'}</span>
-          </button>
-          <p className="text-xs text-[#6B585B]">
-            Nothing inside a couple&apos;s space is ever visible without signing in.
+            {notice}
           </p>
-        </div>
+        )}
+
+        {authMode === 'google' ? (
+          <div className="flex flex-col items-center gap-4 pt-1">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onGoogleSignIn()}
+              className="inline-flex items-center justify-center gap-2.5 px-8 py-3.5 rounded-full bg-[#1A1516] text-[#FAF7F4] text-sm font-medium hover:bg-[#9E1B32] transition-colors disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <span>{busy ? 'Signing in…' : 'Continue with Google'}</span>
+            </button>
+
+            <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-[#6B585B]">
+              <button
+                type="button"
+                onClick={() => setAuthMode('signin')}
+                className="hover:text-[#1A1516] underline underline-offset-4 cursor-pointer"
+              >
+                Use email &amp; password
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setAuthMode('reset')}
+                className="hover:text-[#9E1B32] cursor-pointer"
+              >
+                Reset password
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form
+            onSubmit={handleEmailSubmit}
+            className="max-w-sm w-full mx-auto bg-white border border-[#E6DDD4] rounded-3xl p-6 text-left space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-editorial text-2xl font-semibold text-[#1A1516]">
+                {authMode === 'signin'
+                  ? 'Sign In'
+                  : authMode === 'signup'
+                    ? 'Create Account'
+                    : 'Reset Password'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAuthMode('google')}
+                className="text-xs text-[#6B585B] hover:text-[#1A1516] cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="auth-email" className="block text-[11px] font-medium text-[#6B585B]">
+                Email (automatically lowercased)
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={254}
+                value={email}
+                onChange={(e) => handleEmailChange(e.target.value)}
+                onBlur={() => setEmail((v) => normalizeEmail(v))}
+                placeholder="you@example.com"
+                className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F4] border border-[#D8CDC3] rounded-xl"
+                required
+              />
+              {hadUppercase && (
+                <p className="text-[11px] text-[#6B585B]">
+                  Adjusted to lowercase automatically.
+                </p>
+              )}
+            </div>
+
+            {authMode !== 'reset' && (
+              <div className="space-y-1">
+                <label htmlFor="auth-password" className="block text-[11px] font-medium text-[#6B585B]">
+                  Password
+                </label>
+                <input
+                  id="auth-password"
+                  type="password"
+                  autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                  maxLength={128}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={authMode === 'signup' ? '8+ chars, A-Z, a-z, 0-9' : 'Your password'}
+                  className="w-full px-3.5 py-2.5 text-sm bg-[#FAF7F4] border border-[#D8CDC3] rounded-xl"
+                  required
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2.5 rounded-full bg-[#1A1516] text-[#FAF7F4] text-xs font-medium hover:bg-[#9E1B32] transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              {busy
+                ? 'Please wait…'
+                : authMode === 'signin'
+                  ? 'Sign In'
+                  : authMode === 'signup'
+                    ? 'Create Account'
+                    : 'Send Reset Link'}
+            </button>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B585B] pt-1">
+              {authMode === 'signin' && (
+                <>
+                  <button type="button" onClick={() => setAuthMode('signup')} className="hover:text-[#1A1516] cursor-pointer">
+                    Create account
+                  </button>
+                  <button type="button" onClick={() => setAuthMode('reset')} className="hover:text-[#9E1B32] cursor-pointer">
+                    Forgot password?
+                  </button>
+                </>
+              )}
+              {authMode === 'signup' && (
+                <button type="button" onClick={() => setAuthMode('signin')} className="hover:text-[#1A1516] cursor-pointer">
+                  Already have an account? Sign in
+                </button>
+              )}
+              {authMode === 'reset' && (
+                <button type="button" onClick={() => setAuthMode('signin')} className="hover:text-[#1A1516] cursor-pointer">
+                  Return to sign in
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        <p className="inline-flex items-center gap-1.5 text-xs text-[#6B585B]">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#9E1B32]" />
+          <span>Nothing inside a couple&apos;s space is ever visible without signing in.</span>
+        </p>
       </main>
 
       <footer className="max-w-5xl w-full mx-auto pt-8 border-t border-[#E6DDD4] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#6B585B]">
         <span>Built for couples worldwide</span>
         <span className="font-mono-tabular">Feeds · Albums · Bucket Lists · Letters</span>
       </footer>
+    </div>
+  );
+}
+
+/* ---------- 1b. EMAIL VERIFICATION GATE ---------- */
+export function EmailVerificationGate({
+  email,
+  busy,
+  notice,
+  error,
+  onResend,
+  onRefresh,
+  onSignOut,
+}: {
+  email: string;
+  busy: boolean;
+  notice?: string;
+  error?: string;
+  onResend: () => Promise<void>;
+  onRefresh: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+}) {
+  return (
+    <div className="min-h-screen bg-[#FAF7F4] text-[#1A1516] flex items-center justify-center p-6">
+      <div className="max-w-md w-full bg-white border border-[#E6DDD4] rounded-3xl p-8 text-center space-y-5">
+        <div className="w-12 h-12 rounded-2xl bg-[#9E1B32]/10 text-[#9E1B32] flex items-center justify-center mx-auto">
+          <MailCheck className="w-6 h-6" />
+        </div>
+        <h1 className="font-editorial text-3xl font-semibold">Verify your email</h1>
+        <p className="text-sm text-[#6B585B] leading-relaxed">
+          We sent a verification link to <span className="font-medium text-[#1A1516]">{normalizeEmail(email)}</span>. Confirm it before accessing or saving private couple data.
+        </p>
+        {notice && <p className="text-xs text-[#2F5241] bg-[#2F5241]/10 rounded-xl px-3 py-2">{notice}</p>}
+        {error && <p className="text-xs text-[#9E1B32] bg-[#9E1B32]/10 rounded-xl px-3 py-2">{error}</p>}
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onRefresh()}
+            className="w-full py-2.5 rounded-full bg-[#1A1516] text-white text-xs font-medium hover:bg-[#9E1B32] cursor-pointer"
+          >
+            I&apos;ve Verified — Continue
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onResend()}
+            className="w-full py-2.5 rounded-full border border-[#D8CDC3] bg-white text-xs font-medium cursor-pointer"
+          >
+            Resend Verification Email
+          </button>
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="text-xs text-[#6B585B] hover:text-[#9E1B32] cursor-pointer pt-1"
+          >
+            Sign Out
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -156,7 +386,7 @@ export function CoupleOnboarding({
             <h1 className="mt-1 font-editorial text-3xl sm:text-4xl font-semibold">
               {isChef ? "Launch Olaf'aLola14" : 'Create Your Couple Space'}
             </h1>
-            {userEmail && <p className="mt-1 text-xs text-[#6B585B]">{userEmail}</p>}
+            {userEmail && <p className="mt-1 text-xs text-[#6B585B]">{normalizeEmail(userEmail)}</p>}
           </div>
           <button
             type="button"
@@ -373,6 +603,7 @@ export function PartnerProfilePicker({
 
         <div className="flex flex-wrap items-start justify-center gap-8 sm:gap-12">
           {profiles.map((profile) => {
+            const safeAvatar = sanitizeSafeImageUrl(profile.avatarDataUrl, 260000);
             const initials = profile.displayName
               .split(/\s+/)
               .map((w) => w[0])
@@ -388,10 +619,12 @@ export function PartnerProfilePicker({
                   className="relative w-32 h-32 sm:w-40 sm:h-40 rounded-3xl overflow-hidden border-2 border-white/15 group-hover:border-[#FAF7F4] group-hover:scale-[1.03] transition-all cursor-pointer shadow-2xl"
                   style={{ backgroundColor: profile.avatarColor || '#9E1B32' }}
                 >
-                  {profile.avatarDataUrl ? (
+                  {safeAvatar ? (
                     <img
-                      src={profile.avatarDataUrl}
+                      src={safeAvatar}
                       alt={profile.displayName}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -460,7 +693,10 @@ export function ProfileEditorModal({
 }: {
   profile: PartnerProfile | null;
   onClose: () => void;
-  onSave: (data: Omit<PartnerProfile, 'journalId' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  onSave: (
+    data: Omit<PartnerProfile, 'journalId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+    isExisting: boolean,
+  ) => Promise<void>;
 }) {
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [roleLabel, setRoleLabel] = useState(profile?.roleLabel || 'Partner');
@@ -493,16 +729,19 @@ export function ProfileEditorModal({
     setSaving(true);
     setError('');
     try {
-      await onSave({
-        id: profile?.id || `profile_partner_${Date.now().toString(36)}`,
-        displayName,
-        roleLabel,
-        bio,
-        favoriteNote,
-        birthday,
-        avatarColor,
-        avatarDataUrl,
-      });
+      await onSave(
+        {
+          id: profile?.id || `profile_partner_${Date.now().toString(36)}`,
+          displayName,
+          roleLabel,
+          bio,
+          favoriteNote,
+          birthday,
+          avatarColor,
+          avatarDataUrl,
+        },
+        Boolean(profile),
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save profile.');
@@ -511,11 +750,14 @@ export function ProfileEditorModal({
     }
   };
 
+  const safeAvatar = sanitizeSafeImageUrl(avatarDataUrl, 260000);
+
   return (
     <div
       className="fixed inset-0 z-50 bg-[#1A1516]/65 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
+      data-lenis-prevent
     >
       <form
         onSubmit={handleSubmit}
@@ -544,8 +786,14 @@ export function ProfileEditorModal({
             className="w-20 h-20 rounded-2xl overflow-hidden flex items-center justify-center text-white font-editorial text-3xl shrink-0"
             style={{ backgroundColor: avatarColor }}
           >
-            {avatarDataUrl ? (
-              <img src={avatarDataUrl} alt={displayName} className="w-full h-full object-cover" />
+            {safeAvatar ? (
+              <img
+                src={safeAvatar}
+                alt={displayName}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover"
+              />
             ) : (
               (displayName[0] || '?').toUpperCase()
             )}
@@ -555,7 +803,7 @@ export function ProfileEditorModal({
               <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D8CDC3] bg-white text-xs font-medium hover:border-[#9E1B32] cursor-pointer">
                 <ImagePlus className="w-3.5 h-3.5" />
                 <span>Upload Photo</span>
-                <input type="file" accept="image/*" onChange={handlePhoto} className="sr-only" />
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handlePhoto} className="sr-only" />
               </label>
               {avatarDataUrl && (
                 <button

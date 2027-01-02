@@ -1,4 +1,8 @@
 import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   type User,
@@ -48,16 +52,33 @@ import type {
   UserProfile,
 } from '../types/journal';
 import {
+  CACHE_TTL,
+  clearAllAppCache,
+  getCached,
+  invalidateCache,
+  isSeedDone,
+  markSeedDone,
+  setCached,
+} from './cache';
+import {
   auth,
   db,
   googleProvider,
   handleFirestoreError,
   OperationType,
 } from './firebase';
-
-function sanitizeId(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120) || 'id';
-}
+import {
+  checkClientRateLimit,
+  getSafeAuthErrorMessage,
+  isValidEmail,
+  normalizeEmail,
+  sanitizeHexColor,
+  sanitizeId,
+  sanitizeMultilineText,
+  sanitizeSafeImageUrl,
+  sanitizeText,
+  validatePasswordStrength,
+} from './security';
 
 function sanitizeDate(raw: string): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : new Date().toISOString().slice(0, 10);
@@ -73,13 +94,108 @@ function generateId(prefix: string): string {
   return sanitizeId(`${prefix}_${Date.now().toString(36)}_${rand}`);
 }
 
+/* ---------- AUTHENTICATION (NORMALIZED & RATE-LIMITED) ---------- */
 export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+  const gate = checkClientRateLimit('auth_google', 6, 60_000);
+  if (!gate.allowed) {
+    throw new Error(`Too many sign-in attempts. Wait ${gate.retryAfterSec}s and try again.`);
+  }
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (err) {
+    throw new Error(getSafeAuthErrorMessage(err, 'signin'));
+  }
+}
+
+export async function signInWithEmail(rawEmail: string, password: string): Promise<User> {
+  const email = normalizeEmail(rawEmail);
+  if (!isValidEmail(email)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (!password) {
+    throw new Error('Please enter your password.');
+  }
+  const gate = checkClientRateLimit(`auth_signin_${email}`, 6, 60_000);
+  if (!gate.allowed) {
+    throw new Error(`Too many attempts. Please wait ${gate.retryAfterSec}s before trying again.`);
+  }
+  try {
+    const result = await signInWithEmailAndPassword(auth, email, password);
+    return result.user;
+  } catch (err) {
+    throw new Error(getSafeAuthErrorMessage(err, 'signin'));
+  }
+}
+
+export async function signUpWithEmail(rawEmail: string, password: string): Promise<User> {
+  const email = normalizeEmail(rawEmail);
+  if (!isValidEmail(email)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  const pwError = validatePasswordStrength(password);
+  if (pwError) {
+    throw new Error(pwError);
+  }
+  const gate = checkClientRateLimit('auth_signup', 4, 120_000);
+  if (!gate.allowed) {
+    throw new Error(`Too many signup attempts. Please wait ${gate.retryAfterSec}s.`);
+  }
+  try {
+    const result = await createUserWithEmailAndPassword(auth, email, password);
+    await sendEmailVerification(result.user);
+    return result.user;
+  } catch (err) {
+    throw new Error(getSafeAuthErrorMessage(err, 'signup'));
+  }
+}
+
+export async function requestPasswordReset(rawEmail: string): Promise<void> {
+  const email = normalizeEmail(rawEmail);
+  if (!isValidEmail(email)) {
+    throw new Error('Please enter a valid email address.');
+  }
+  const gate = checkClientRateLimit(`auth_reset_${email}`, 2, 60_000);
+  if (!gate.allowed) {
+    throw new Error(`Please wait ${gate.retryAfterSec}s before requesting another reset link.`);
+  }
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    // Keep anti-enumeration behavior for user-not-found
+    if (code === 'auth/user-not-found') return;
+    throw new Error(getSafeAuthErrorMessage(err, 'reset'));
+  }
+}
+
+export async function resendVerificationEmail(user: User): Promise<void> {
+  const gate = checkClientRateLimit('auth_verify_email', 2, 60_000);
+  if (!gate.allowed) {
+    throw new Error(`Please wait ${gate.retryAfterSec}s before resending.`);
+  }
+  await sendEmailVerification(user);
 }
 
 export async function signOutUser(): Promise<void> {
+  clearAllAppCache();
   await signOut(auth);
+}
+
+/* ---------- CACHED BOOTSTRAP (INSTANT RELOADS) ---------- */
+export function getCachedSpaceBootstrap(journalId: string): {
+  journal: Journal | null;
+  profiles: PartnerProfile[];
+  members: JournalMember[];
+  frames: TriptychFrame[];
+} {
+  const cleanId = sanitizeId(journalId);
+  return {
+    journal: getCached<Journal>(`journal_${cleanId}`),
+    profiles: getCached<PartnerProfile[]>(`profiles_${cleanId}`) ?? [],
+    members: getCached<JournalMember[]>(`members_${cleanId}`) ?? [],
+    frames: getCached<TriptychFrame[]>(`frames_${cleanId}`) ?? [],
+  };
 }
 
 export async function loadUserJournalContext(user: User): Promise<{
@@ -89,7 +205,10 @@ export async function loadUserJournalContext(user: User): Promise<{
   const uid = sanitizeId(user.uid);
   const userRef = doc(db, 'users', uid);
 
-  let profile: UserProfile | null = null;
+  // Fast path: check cached journalId to avoid sequential lookup chains
+  const cachedCtx = getCached<{ profile: UserProfile | null; journal: Journal | null }>(`ctx_${uid}`);
+
+  let profile: UserProfile | null = cachedCtx?.profile ?? null;
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
@@ -104,7 +223,10 @@ export async function loadUserJournalContext(user: User): Promise<{
     try {
       const jSnap = await getDoc(doc(db, 'journals', journalId));
       if (jSnap.exists()) {
-        return { profile, journal: jSnap.data() as Journal };
+        const journal = jSnap.data() as Journal;
+        setCached(`ctx_${uid}`, { profile, journal }, CACHE_TTL.journalCtx);
+        setCached(`journal_${journal.id}`, journal, CACHE_TTL.settings);
+        return { profile, journal };
       }
     } catch (error) {
       console.warn('Could not load activeJournalId:', error);
@@ -126,6 +248,8 @@ export async function loadUserJournalContext(user: User): Promise<{
           updatedAt: serverTimestamp(),
         });
       }
+      setCached(`ctx_${uid}`, { profile, journal: firstJournal }, CACHE_TTL.journalCtx);
+      setCached(`journal_${firstJournal.id}`, firstJournal, CACHE_TTL.settings);
       return { profile, journal: firstJournal };
     }
   } catch (error) {
@@ -135,17 +259,48 @@ export async function loadUserJournalContext(user: User): Promise<{
   return { profile, journal: null };
 }
 
+/* ---------- PARALLELIZED, SENTINEL-GUARDED SEEDING (FIXES N+1) ---------- */
 export async function seedChefStarterDataIfMissing(
   journalId: string,
   ownerUid: string,
 ): Promise<void> {
   const cleanJournalId = sanitizeId(journalId);
   const cleanUid = sanitizeId(ownerUid);
+  if (isSeedDone(cleanJournalId)) return;
 
-  const checkProfile = await getDocs(
-    query(collection(db, 'journals', cleanJournalId, 'profiles'), where('journalId', '==', cleanJournalId), limit(1)),
-  );
-  if (checkProfile.empty) {
+  const checkCollection = (sub: string) =>
+    getDocs(
+      query(
+        collection(db, 'journals', cleanJournalId, sub),
+        where('journalId', '==', cleanJournalId),
+        limit(1),
+      ),
+    );
+
+  // Run all 8 checks in parallel instead of sequentially
+  const [
+    profilesSnap,
+    favsSnap,
+    postsSnap,
+    albumSnap,
+    bucketSnap,
+    cookbookSnap,
+    lettersSnap,
+    framesSnap,
+  ] = await Promise.all([
+    checkCollection('profiles'),
+    checkCollection('favThings'),
+    checkCollection('posts'),
+    checkCollection('album'),
+    checkCollection('bucket'),
+    checkCollection('cookbook'),
+    checkCollection('letters'),
+    checkCollection('frames'),
+  ]);
+
+  const commits: Array<Promise<void>> = [];
+
+  if (profilesSnap.empty) {
     const b = writeBatch(db);
     for (const p of OLAF_LOLA_PROFILES) {
       const id = sanitizeId(p.id);
@@ -158,13 +313,10 @@ export async function seedChefStarterDataIfMissing(
         updatedAt: serverTimestamp(),
       });
     }
-    await b.commit();
+    commits.push(b.commit());
   }
 
-  const checkFavs = await getDocs(
-    query(collection(db, 'journals', cleanJournalId, 'favThings'), where('journalId', '==', cleanJournalId), limit(1)),
-  );
-  if (checkFavs.empty) {
+  if (favsSnap.empty) {
     const b = writeBatch(db);
     for (const item of OLAF_LOLA_FAV_THINGS) {
       const id = sanitizeId(item.id);
@@ -177,13 +329,10 @@ export async function seedChefStarterDataIfMissing(
         updatedAt: serverTimestamp(),
       });
     }
-    await b.commit();
+    commits.push(b.commit());
   }
 
-  const checkPosts = await getDocs(
-    query(collection(db, 'journals', cleanJournalId, 'posts'), where('journalId', '==', cleanJournalId), limit(1)),
-  );
-  if (checkPosts.empty) {
+  if (postsSnap.empty) {
     const b = writeBatch(db);
     for (const post of OLAF_LOLA_POSTS) {
       const id = sanitizeId(post.id);
@@ -196,13 +345,10 @@ export async function seedChefStarterDataIfMissing(
         updatedAt: serverTimestamp(),
       });
     }
-    await b.commit();
+    commits.push(b.commit());
   }
 
-  const checkAlbum = await getDocs(
-    query(collection(db, 'journals', cleanJournalId, 'album'), where('journalId', '==', cleanJournalId), limit(1)),
-  );
-  if (checkAlbum.empty) {
+  if (albumSnap.empty) {
     const b = writeBatch(db);
     for (const photo of OLAF_LOLA_ALBUM) {
       const id = sanitizeId(photo.id);
@@ -215,13 +361,10 @@ export async function seedChefStarterDataIfMissing(
         updatedAt: serverTimestamp(),
       });
     }
-    await b.commit();
+    commits.push(b.commit());
   }
 
-  const checkBucket = await getDocs(
-    query(collection(db, 'journals', cleanJournalId, 'bucket'), where('journalId', '==', cleanJournalId), limit(1)),
-  );
-  if (checkBucket.empty) {
+  if (bucketSnap.empty) {
     const b = writeBatch(db);
     for (const item of OLAF_LOLA_BUCKET_ITEMS) {
       const id = sanitizeId(item.id);
@@ -234,13 +377,10 @@ export async function seedChefStarterDataIfMissing(
         updatedAt: serverTimestamp(),
       });
     }
-    await b.commit();
+    commits.push(b.commit());
   }
 
-  const checkCookbook = await getDocs(
-    query(collection(db, 'journals', cleanJournalId, 'cookbook'), where('journalId', '==', cleanJournalId), limit(1)),
-  );
-  if (checkCookbook.empty) {
+  if (cookbookSnap.empty) {
     const b = writeBatch(db);
     for (const dish of OLAF_LOLA_COOKBOOK_DISHES) {
       const id = sanitizeId(dish.id);
@@ -253,13 +393,10 @@ export async function seedChefStarterDataIfMissing(
         updatedAt: serverTimestamp(),
       });
     }
-    await b.commit();
+    commits.push(b.commit());
   }
 
-  const checkLetters = await getDocs(
-    query(collection(db, 'journals', cleanJournalId, 'letters'), where('journalId', '==', cleanJournalId), limit(1)),
-  );
-  if (checkLetters.empty) {
+  if (lettersSnap.empty) {
     const b = writeBatch(db);
     for (const letter of OLAF_LOLA_LETTERS) {
       const id = sanitizeId(letter.id);
@@ -272,13 +409,10 @@ export async function seedChefStarterDataIfMissing(
         updatedAt: serverTimestamp(),
       });
     }
-    await b.commit();
+    commits.push(b.commit());
   }
 
-  const checkFrames = await getDocs(
-    query(collection(db, 'journals', cleanJournalId, 'frames'), where('journalId', '==', cleanJournalId), limit(1)),
-  );
-  if (checkFrames.empty) {
+  if (framesSnap.empty) {
     const b = writeBatch(db);
     for (const frame of OLAF_LOLA_KEEPSAKE_FRAMES) {
       const id = sanitizeId(frame.id);
@@ -291,8 +425,13 @@ export async function seedChefStarterDataIfMissing(
         updatedAt: serverTimestamp(),
       });
     }
-    await b.commit();
+    commits.push(b.commit());
   }
+
+  if (commits.length > 0) {
+    await Promise.all(commits);
+  }
+  markSeedDone(cleanJournalId);
 }
 
 export async function createCoupleSpace(params: {
@@ -305,9 +444,15 @@ export async function createCoupleSpace(params: {
 }): Promise<Journal> {
   const uid = sanitizeId(params.user.uid);
   const journalId = generateId('couple');
-  const displayName = (params.user.displayName || params.partner1.displayName || 'Partner').trim().slice(0, 80);
-  const coupleName = params.coupleName.trim().slice(0, 80) || `${params.partner1.displayName} & ${params.partner2.displayName}`;
-  const tagline = params.tagline.trim().slice(0, 240) || 'A private space for our memories, letters, and adventures.';
+  const displayName = sanitizeText(params.user.displayName || params.partner1.displayName || 'Partner', 80);
+  const coupleName = sanitizeText(
+    params.coupleName || `${params.partner1.displayName} & ${params.partner2.displayName}`,
+    80,
+  );
+  const tagline = sanitizeText(
+    params.tagline || 'A private space for our memories, letters, and adventures.',
+    240,
+  );
   const startDate = sanitizeDate(params.startDate);
   const chef = isChefEmail(params.user.email);
 
@@ -330,7 +475,7 @@ export async function createCoupleSpace(params: {
       uid,
       journalId,
       role: 'owner',
-      nickname: params.partner1.displayName.trim().slice(0, 40) || 'Partner 1',
+      nickname: sanitizeText(params.partner1.displayName, 40) || 'Partner 1',
       inviteCode: '',
       joinedAt: serverTimestamp(),
     });
@@ -363,12 +508,12 @@ export async function createCoupleSpace(params: {
         id: 'profile_partner_1',
         journalId,
         ownerId: uid,
-        displayName: params.partner1.displayName.trim().slice(0, 50) || 'Partner 1',
-        roleLabel: params.partner1.roleLabel.trim().slice(0, 40) || 'First',
+        displayName: sanitizeText(params.partner1.displayName, 50) || 'Partner 1',
+        roleLabel: sanitizeText(params.partner1.roleLabel, 40) || 'First',
         bio: '',
         favoriteNote: '',
         birthday: '',
-        avatarColor: params.partner1.avatarColor || '#2B0810',
+        avatarColor: sanitizeHexColor(params.partner1.avatarColor, '#2B0810'),
         avatarDataUrl: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -377,12 +522,12 @@ export async function createCoupleSpace(params: {
         id: 'profile_partner_2',
         journalId,
         ownerId: uid,
-        displayName: params.partner2.displayName.trim().slice(0, 50) || 'Partner 2',
-        roleLabel: params.partner2.roleLabel.trim().slice(0, 40) || 'Second',
+        displayName: sanitizeText(params.partner2.displayName, 50) || 'Partner 2',
+        roleLabel: sanitizeText(params.partner2.roleLabel, 40) || 'Second',
         bio: '',
         favoriteNote: '',
         birthday: '',
-        avatarColor: params.partner2.avatarColor || '#9E1B32',
+        avatarColor: sanitizeHexColor(params.partner2.avatarColor, '#9E1B32'),
         avatarDataUrl: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -399,12 +544,13 @@ export async function createCoupleSpace(params: {
         });
       }
       await b.commit();
+      markSeedDone(journalId);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `journals/${journalId}/profiles`);
   }
 
-  return {
+  const created: Journal = {
     id: journalId,
     coupleName,
     issueTitle: 'Our Shared Path',
@@ -412,6 +558,9 @@ export async function createCoupleSpace(params: {
     startDate,
     ownerId: uid,
   };
+  setCached(`journal_${journalId}`, created, CACHE_TTL.settings);
+  invalidateCache(`ctx_${uid}`);
+  return created;
 }
 
 export async function ensureStarterProfiles(
@@ -419,17 +568,22 @@ export async function ensureStarterProfiles(
   ownerUid: string,
   isChef: boolean,
 ): Promise<void> {
+  const cleanJournalId = sanitizeId(journalId);
+  if (isSeedDone(cleanJournalId)) return;
+
   try {
     if (isChef) {
-      await seedChefStarterDataIfMissing(journalId, ownerUid);
+      await seedChefStarterDataIfMissing(cleanJournalId, ownerUid);
       return;
     }
-    const cleanJournalId = sanitizeId(journalId);
     const cleanUid = sanitizeId(ownerUid);
     const existing = await getDocs(
       query(collection(db, 'journals', cleanJournalId, 'profiles'), where('journalId', '==', cleanJournalId), limit(1)),
     );
-    if (!existing.empty) return;
+    if (!existing.empty) {
+      markSeedDone(cleanJournalId);
+      return;
+    }
     const b = writeBatch(db);
     b.set(doc(db, 'journals', cleanJournalId, 'profiles', 'profile_partner_1'), {
       id: 'profile_partner_1',
@@ -460,8 +614,9 @@ export async function ensureStarterProfiles(
       updatedAt: serverTimestamp(),
     });
     await b.commit();
+    markSeedDone(cleanJournalId);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `journals/${journalId}/profiles`);
+    handleFirestoreError(error, OperationType.WRITE, `journals/${cleanJournalId}/profiles`);
   }
 }
 
@@ -470,6 +625,10 @@ export async function joinJournalByInvite(
   rawCode: string,
   nickname: string,
 ): Promise<Journal> {
+  const gate = checkClientRateLimit('join_invite', 5, 60_000);
+  if (!gate.allowed) {
+    throw new Error(`Too many attempts. Please wait ${gate.retryAfterSec}s.`);
+  }
   const uid = sanitizeId(user.uid);
   const code = sanitizeId(rawCode.trim().toUpperCase());
   if (code.length < 6) {
@@ -491,8 +650,8 @@ export async function joinJournalByInvite(
   }
 
   const journalId = sanitizeId(inviteData.journalId);
-  const displayName = (user.displayName || nickname || 'Partner').trim().slice(0, 80);
-  const cleanNickname = nickname.trim().slice(0, 40) || 'Partner';
+  const displayName = sanitizeText(user.displayName || nickname || 'Partner', 80);
+  const cleanNickname = sanitizeText(nickname, 40) || 'Partner';
 
   try {
     const userRef = doc(db, 'users', uid);
@@ -532,7 +691,10 @@ export async function joinJournalByInvite(
     if (!journalSnap.exists()) {
       throw new Error('Space no longer exists.');
     }
-    return journalSnap.data() as Journal;
+    const joined = journalSnap.data() as Journal;
+    invalidateCache(`ctx_${uid}`);
+    setCached(`journal_${joined.id}`, joined, CACHE_TTL.settings);
+    return joined;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `journals/${journalId}`);
   }
@@ -543,17 +705,24 @@ export async function createPartnerInvite(
   ownerId: string,
   createdByName: string,
 ): Promise<JournalInvite> {
+  const gate = checkClientRateLimit('create_invite', 3, 60_000);
+  if (!gate.allowed) {
+    throw new Error(`Please wait ${gate.retryAfterSec}s before creating another invite code.`);
+  }
   const cleanJournalId = sanitizeId(journalId);
   const cleanOwnerId = sanitizeId(ownerId);
-  const randomSuffix = Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const randomSuffix = Array.from(crypto.getRandomValues(new Uint8Array(6)))
+    .map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32])
+    .join('');
   const code = sanitizeId(`PAIR${randomSuffix}`).slice(0, 16);
+  const cleanName = sanitizeText(createdByName, 60) || 'Partner';
 
   try {
     await setDoc(doc(db, 'invites', code), {
       code,
       journalId: cleanJournalId,
       ownerId: cleanOwnerId,
-      createdByName: createdByName.trim().slice(0, 60) || 'Partner',
+      createdByName: cleanName,
       createdAt: serverTimestamp(),
     });
   } catch (error) {
@@ -564,7 +733,7 @@ export async function createPartnerInvite(
     code,
     journalId: cleanJournalId,
     ownerId: cleanOwnerId,
-    createdByName: createdByName.trim().slice(0, 60) || 'Partner',
+    createdByName: cleanName,
   };
 }
 
@@ -591,7 +760,11 @@ export function subscribeToCoupleSpace(
     onSnapshot(
       doc(db, 'journals', cleanId),
       (snap) => {
-        if (snap.exists()) callbacks.onJournal(snap.data() as Journal);
+        if (snap.exists()) {
+          const j = snap.data() as Journal;
+          setCached(`journal_${cleanId}`, j, CACHE_TTL.settings);
+          callbacks.onJournal(j);
+        }
       },
       (err) => handleFirestoreError(err, OperationType.GET, `journals/${cleanId}`),
     ),
@@ -603,6 +776,7 @@ export function subscribeToCoupleSpace(
       (snap) => {
         const list = snap.docs.map((d) => d.data() as PartnerProfile);
         list.sort((a, b) => a.id.localeCompare(b.id));
+        setCached(`profiles_${cleanId}`, list, CACHE_TTL.profiles, false);
         callbacks.onProfiles(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, `journals/${cleanId}/profiles`),
@@ -612,7 +786,11 @@ export function subscribeToCoupleSpace(
   unsubs.push(
     onSnapshot(
       query(collection(db, 'journals', cleanId, 'members'), where('journalId', '==', cleanId), limit(10)),
-      (snap) => callbacks.onMembers(snap.docs.map((d) => d.data() as JournalMember)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as JournalMember);
+        setCached(`members_${cleanId}`, list, CACHE_TTL.settings);
+        callbacks.onMembers(list);
+      },
       (err) => handleFirestoreError(err, OperationType.LIST, `journals/${cleanId}/members`),
     ),
   );
@@ -686,6 +864,7 @@ export function subscribeToCoupleSpace(
       (snap) => {
         const list = snap.docs.map((d) => d.data() as TriptychFrame);
         list.sort((a, b) => a.slotIndex - b.slotIndex);
+        setCached(`frames_${cleanId}`, list, CACHE_TTL.frames, false);
         callbacks.onFrames(list);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, `journals/${cleanId}/frames`),
@@ -711,30 +890,30 @@ export function subscribeToCoupleSpace(
   };
 }
 
-/* ---- PARTNER PROFILES ---- */
+/* ---- PARTNER PROFILES (NO REDUNDANT GET READ) ---- */
 export async function savePartnerProfile(
   journalId: string,
   ownerUid: string,
   input: Omit<PartnerProfile, 'journalId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  isExisting = false,
 ): Promise<void> {
   const cleanJournalId = sanitizeId(journalId);
   const cleanOwnerId = sanitizeId(ownerUid);
   const profileId = sanitizeId(input.id || generateId('profile'));
   const ref = doc(db, 'journals', cleanJournalId, 'profiles', profileId);
   const fields = {
-    displayName: input.displayName.trim().slice(0, 50) || 'Partner',
-    roleLabel: input.roleLabel.trim().slice(0, 40) || 'Partner',
-    bio: input.bio.trim().slice(0, 260),
-    favoriteNote: input.favoriteNote.trim().slice(0, 160),
-    birthday: input.birthday.trim().slice(0, 20),
-    avatarColor: input.avatarColor.slice(0, 16) || '#9E1B32',
-    avatarDataUrl: input.avatarDataUrl.slice(0, 260000),
+    displayName: sanitizeText(input.displayName, 50) || 'Partner',
+    roleLabel: sanitizeText(input.roleLabel, 40) || 'Partner',
+    bio: sanitizeText(input.bio, 260),
+    favoriteNote: sanitizeText(input.favoriteNote, 160),
+    birthday: sanitizeText(input.birthday, 20),
+    avatarColor: sanitizeHexColor(input.avatarColor, '#9E1B32'),
+    avatarDataUrl: sanitizeSafeImageUrl(input.avatarDataUrl, 260000),
     updatedAt: serverTimestamp(),
   };
 
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (isExisting) {
       await updateDoc(ref, fields);
     } else {
       await setDoc(ref, {
@@ -745,6 +924,7 @@ export async function savePartnerProfile(
         createdAt: serverTimestamp(),
       });
     }
+    invalidateCache(`profiles_${cleanJournalId}`);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `journals/${cleanJournalId}/profiles/${profileId}`);
   }
@@ -757,6 +937,9 @@ export async function saveFeedPost(
   input: Omit<FeedPost, 'id' | 'journalId' | 'authorId' | 'reactions' | 'createdAt' | 'updatedAt'>,
   existingPost?: FeedPost | null,
 ): Promise<void> {
+  const gate = checkClientRateLimit('save_post', 10, 60_000);
+  if (!gate.allowed) throw new Error(`Please wait ${gate.retryAfterSec}s before posting again.`);
+
   const cleanJournalId = sanitizeId(journalId);
   const cleanUid = sanitizeId(authorUid);
   const postId = existingPost ? sanitizeId(existingPost.id) : generateId('post');
@@ -765,11 +948,11 @@ export async function saveFeedPost(
   try {
     if (existingPost) {
       await updateDoc(ref, {
-        caption: input.caption.trim().slice(0, 2000),
-        location: input.location.trim().slice(0, 80),
+        caption: sanitizeMultilineText(input.caption, 2000),
+        location: sanitizeText(input.location, 80),
         memoryDate: sanitizeDate(input.memoryDate),
-        mood: input.mood.trim().slice(0, 40),
-        mediaDataUrl: input.mediaDataUrl.slice(0, 300000),
+        mood: sanitizeText(input.mood, 40),
+        mediaDataUrl: sanitizeSafeImageUrl(input.mediaDataUrl, 300000),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -778,12 +961,12 @@ export async function saveFeedPost(
         journalId: cleanJournalId,
         authorId: cleanUid,
         profileId: sanitizeId(input.profileId),
-        authorName: input.authorName.trim().slice(0, 50) || 'Partner',
-        caption: input.caption.trim().slice(0, 2000),
-        location: input.location.trim().slice(0, 80),
+        authorName: sanitizeText(input.authorName, 50) || 'Partner',
+        caption: sanitizeMultilineText(input.caption, 2000),
+        location: sanitizeText(input.location, 80),
         memoryDate: sanitizeDate(input.memoryDate),
-        mood: input.mood.trim().slice(0, 40),
-        mediaDataUrl: input.mediaDataUrl.slice(0, 300000),
+        mood: sanitizeText(input.mood, 40),
+        mediaDataUrl: sanitizeSafeImageUrl(input.mediaDataUrl, 300000),
         reactions: { heart: [], laugh: [], fire: [], soft: [] },
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -802,11 +985,12 @@ export async function togglePostReaction(
 ): Promise<void> {
   const cleanJournalId = sanitizeId(journalId);
   const cleanPostId = sanitizeId(post.id);
+  const cleanProfileId = sanitizeId(profileId);
   const currentList = post.reactions?.[reactionKey] ?? [];
-  const exists = currentList.includes(profileId);
+  const exists = currentList.includes(cleanProfileId);
   const nextList = exists
-    ? currentList.filter((id) => id !== profileId)
-    : [...currentList, profileId].slice(0, 10);
+    ? currentList.filter((id) => id !== cleanProfileId)
+    : [...currentList, cleanProfileId].slice(0, 10);
 
   const nextReactions = {
     heart: post.reactions?.heart ?? [],
@@ -831,6 +1015,7 @@ export async function deleteFeedPost(journalId: string, postId: string): Promise
   const cleanPostId = sanitizeId(postId);
   try {
     await deleteDoc(doc(db, 'journals', cleanJournalId, 'posts', cleanPostId));
+    invalidateCache(`pcmt_${cleanJournalId}_${cleanPostId}`);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `journals/${cleanJournalId}/posts/${cleanPostId}`);
   }
@@ -843,6 +1028,10 @@ export function subscribeToPostComments(
 ): () => void {
   const cleanJournalId = sanitizeId(journalId);
   const cleanPostId = sanitizeId(postId);
+  const cacheKey = `pcmt_${cleanJournalId}_${cleanPostId}`;
+  const cached = getCached<FeedComment[]>(cacheKey);
+  if (cached) onComments(cached);
+
   const q = query(
     collection(db, 'journals', cleanJournalId, 'posts', cleanPostId, 'comments'),
     where('journalId', '==', cleanJournalId),
@@ -854,6 +1043,7 @@ export function subscribeToPostComments(
     (snap) => {
       const list = snap.docs.map((d) => d.data() as FeedComment);
       list.sort((a, b) => a.id.localeCompare(b.id));
+      setCached(cacheKey, list, CACHE_TTL.comments, false);
       onComments(list);
     },
     (err) => handleFirestoreError(err, OperationType.LIST, `journals/${cleanJournalId}/posts/${cleanPostId}/comments`),
@@ -866,7 +1056,10 @@ export async function addPostComment(
   authorUid: string,
   profile: PartnerProfile,
   text: string,
-): Promise<void> {
+): Promise<string> {
+  const gate = checkClientRateLimit('add_comment', 15, 60_000);
+  if (!gate.allowed) throw new Error(`Please wait ${gate.retryAfterSec}s before commenting again.`);
+
   const cleanJournalId = sanitizeId(journalId);
   const cleanPostId = sanitizeId(postId);
   const commentId = generateId('cmt');
@@ -877,10 +1070,11 @@ export async function addPostComment(
       postId: cleanPostId,
       authorId: sanitizeId(authorUid),
       profileId: sanitizeId(profile.id),
-      authorName: profile.displayName.trim().slice(0, 50) || 'Partner',
-      text: text.trim().slice(0, 600),
+      authorName: sanitizeText(profile.displayName, 50) || 'Partner',
+      text: sanitizeText(text, 600),
       createdAt: serverTimestamp(),
     });
+    return commentId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `journals/${cleanJournalId}/posts/${cleanPostId}/comments/${commentId}`);
   }
@@ -912,11 +1106,11 @@ export async function saveFavoriteThing(
   const favId = existingId ? sanitizeId(existingId) : generateId('fav');
   const ref = doc(db, 'journals', cleanJournalId, 'favThings', favId);
   const fields = {
-    authorName: input.authorName.trim().slice(0, 50) || 'Partner',
-    aboutName: input.aboutName.trim().slice(0, 50) || 'Each Other',
-    title: input.title.trim().slice(0, 100),
-    note: input.note.trim().slice(0, 280),
-    photoDataUrl: input.photoDataUrl.slice(0, 260000),
+    authorName: sanitizeText(input.authorName, 50) || 'Partner',
+    aboutName: sanitizeText(input.aboutName, 50) || 'Each Other',
+    title: sanitizeText(input.title, 100),
+    note: sanitizeText(input.note, 280),
+    photoDataUrl: sanitizeSafeImageUrl(input.photoDataUrl, 260000),
     sortOrder: Math.max(0, Math.min(9999, Math.round(input.sortOrder || 0))),
     updatedAt: serverTimestamp(),
   };
@@ -961,10 +1155,10 @@ export async function saveAlbumPhoto(
     if (existingId) {
       await updateDoc(ref, {
         subject: input.subject,
-        title: input.title.trim().slice(0, 100) || 'Favorite Frame',
-        caption: input.caption.trim().slice(0, 280),
+        title: sanitizeText(input.title, 100) || 'Favorite Frame',
+        caption: sanitizeText(input.caption, 280),
         takenDate: sanitizeDate(input.takenDate),
-        photoDataUrl: input.photoDataUrl.slice(0, 300000),
+        photoDataUrl: sanitizeSafeImageUrl(input.photoDataUrl, 300000),
         isFavorite: Boolean(input.isFavorite),
         updatedAt: serverTimestamp(),
       });
@@ -973,12 +1167,12 @@ export async function saveAlbumPhoto(
         id: photoId,
         journalId: cleanJournalId,
         authorId: sanitizeId(authorUid),
-        uploadedByName: input.uploadedByName.trim().slice(0, 50) || 'Partner',
+        uploadedByName: sanitizeText(input.uploadedByName, 50) || 'Partner',
         subject: input.subject,
-        title: input.title.trim().slice(0, 100) || 'Favorite Frame',
-        caption: input.caption.trim().slice(0, 280),
+        title: sanitizeText(input.title, 100) || 'Favorite Frame',
+        caption: sanitizeText(input.caption, 280),
         takenDate: sanitizeDate(input.takenDate),
-        photoDataUrl: input.photoDataUrl.slice(0, 300000),
+        photoDataUrl: sanitizeSafeImageUrl(input.photoDataUrl, 300000),
         isFavorite: Boolean(input.isFavorite),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1011,12 +1205,12 @@ export async function saveBucketItem(
   try {
     if (existingId) {
       await updateDoc(ref, {
-        title: input.title.trim().slice(0, 140),
-        emoji: input.emoji.trim().slice(0, 16),
+        title: sanitizeText(input.title, 140),
+        emoji: sanitizeText(input.emoji, 16),
         completed: Boolean(input.completed),
         completedDate: sanitizeOptionalDate(input.completedDate),
-        thoughts: input.thoughts.trim().slice(0, 1500),
-        photoDataUrl: input.photoDataUrl.slice(0, 260000),
+        thoughts: sanitizeMultilineText(input.thoughts, 1500),
+        photoDataUrl: sanitizeSafeImageUrl(input.photoDataUrl, 260000),
         sortOrder: Math.max(0, Math.min(9999, Math.round(input.sortOrder || 0))),
         updatedAt: serverTimestamp(),
       });
@@ -1025,13 +1219,13 @@ export async function saveBucketItem(
         id: itemId,
         journalId: cleanJournalId,
         authorId: sanitizeId(authorUid),
-        title: input.title.trim().slice(0, 140),
-        emoji: input.emoji.trim().slice(0, 16),
+        title: sanitizeText(input.title, 140),
+        emoji: sanitizeText(input.emoji, 16),
         completed: Boolean(input.completed),
         completedDate: sanitizeOptionalDate(input.completedDate),
-        thoughts: input.thoughts.trim().slice(0, 1500),
-        photoDataUrl: input.photoDataUrl.slice(0, 260000),
-        addedByName: input.addedByName.trim().slice(0, 50) || 'Us',
+        thoughts: sanitizeMultilineText(input.thoughts, 1500),
+        photoDataUrl: sanitizeSafeImageUrl(input.photoDataUrl, 260000),
+        addedByName: sanitizeText(input.addedByName, 50) || 'Us',
         sortOrder: Math.max(0, Math.min(9999, Math.round(input.sortOrder || 0))),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1061,20 +1255,20 @@ export async function saveCookbookDish(
   const dishId = existingId ? sanitizeId(existingId) : generateId('dish');
   const ref = doc(db, 'journals', cleanJournalId, 'cookbook', dishId);
   const cleanIngredients = input.ingredients
-    .map((s) => s.trim())
+    .map((s) => sanitizeText(s, 120))
     .filter(Boolean)
     .slice(0, 50);
 
   const fields = {
-    title: input.title.trim().slice(0, 120),
+    title: sanitizeText(input.title, 120),
     ingredients: cleanIngredients,
-    instructions: input.instructions.trim().slice(0, 4000),
+    instructions: sanitizeMultilineText(input.instructions, 4000),
     dateCooked: sanitizeOptionalDate(input.dateCooked),
-    photoDataUrl: input.photoDataUrl.slice(0, 300000),
+    photoDataUrl: sanitizeSafeImageUrl(input.photoDataUrl, 300000),
     partner1Rating: Math.max(0, Math.min(5, Number(input.partner1Rating) || 0)),
     partner2Rating: Math.max(0, Math.min(5, Number(input.partner2Rating) || 0)),
     status: input.status,
-    notes: input.notes.trim().slice(0, 800),
+    notes: sanitizeText(input.notes, 800),
     updatedAt: serverTimestamp(),
   };
 
@@ -1096,10 +1290,13 @@ export async function saveCookbookDish(
 }
 
 export async function deleteCookbookDish(journalId: string, dishId: string): Promise<void> {
+  const cleanJournalId = sanitizeId(journalId);
+  const cleanDishId = sanitizeId(dishId);
   try {
-    await deleteDoc(doc(db, 'journals', sanitizeId(journalId), 'cookbook', sanitizeId(dishId)));
+    await deleteDoc(doc(db, 'journals', cleanJournalId, 'cookbook', cleanDishId));
+    invalidateCache(`dcmt_${cleanJournalId}_${cleanDishId}`);
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `journals/${journalId}/cookbook/${dishId}`);
+    handleFirestoreError(err, OperationType.DELETE, `journals/${cleanJournalId}/cookbook/${cleanDishId}`);
   }
 }
 
@@ -1110,6 +1307,10 @@ export function subscribeToDishComments(
 ): () => void {
   const cleanJournalId = sanitizeId(journalId);
   const cleanDishId = sanitizeId(dishId);
+  const cacheKey = `dcmt_${cleanJournalId}_${cleanDishId}`;
+  const cached = getCached<DishComment[]>(cacheKey);
+  if (cached) onComments(cached);
+
   const q = query(
     collection(db, 'journals', cleanJournalId, 'cookbook', cleanDishId, 'comments'),
     where('journalId', '==', cleanJournalId),
@@ -1121,6 +1322,7 @@ export function subscribeToDishComments(
     (snap) => {
       const list = snap.docs.map((d) => d.data() as DishComment);
       list.sort((a, b) => a.id.localeCompare(b.id));
+      setCached(cacheKey, list, CACHE_TTL.comments, false);
       onComments(list);
     },
     (err) => handleFirestoreError(err, OperationType.LIST, `journals/${cleanJournalId}/cookbook/${cleanDishId}/comments`),
@@ -1133,7 +1335,10 @@ export async function addDishComment(
   authorUid: string,
   authorName: string,
   text: string,
-): Promise<void> {
+): Promise<string> {
+  const gate = checkClientRateLimit('add_dish_comment', 15, 60_000);
+  if (!gate.allowed) throw new Error(`Please wait ${gate.retryAfterSec}s before commenting again.`);
+
   const cleanJournalId = sanitizeId(journalId);
   const cleanDishId = sanitizeId(dishId);
   const commentId = generateId('dcmt');
@@ -1143,10 +1348,11 @@ export async function addDishComment(
       journalId: cleanJournalId,
       dishId: cleanDishId,
       authorId: sanitizeId(authorUid),
-      authorName: authorName.trim().slice(0, 50) || 'Partner',
-      text: text.trim().slice(0, 600),
+      authorName: sanitizeText(authorName, 50) || 'Partner',
+      text: sanitizeText(text, 600),
       createdAt: serverTimestamp(),
     });
+    return commentId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `journals/${cleanJournalId}/cookbook/${cleanDishId}/comments/${commentId}`);
   }
@@ -1179,13 +1385,13 @@ export async function saveLetter(
   const path = `journals/${cleanJournalId}/letters/${letterId}`;
 
   const commonFields = {
-    fromName: input.fromName.trim().slice(0, 50) || 'Us',
-    toName: input.toName.trim().slice(0, 50) || 'Us',
-    title: input.title.trim().slice(0, 140),
-    body: input.body.trim().slice(0, 8000),
-    occasion: input.occasion.trim().slice(0, 80),
+    fromName: sanitizeText(input.fromName, 50) || 'Us',
+    toName: sanitizeText(input.toName, 50) || 'Us',
+    title: sanitizeText(input.title, 140),
+    body: sanitizeMultilineText(input.body, 8000),
+    occasion: sanitizeText(input.occasion, 80),
     writtenDate: sanitizeDate(input.writtenDate),
-    mediaDataUrl: (input.mediaDataUrl || '').slice(0, 260000),
+    mediaDataUrl: sanitizeSafeImageUrl(input.mediaDataUrl || '', 260000),
     isPinned: Boolean(input.isPinned),
     updatedAt: serverTimestamp(),
   };
@@ -1215,11 +1421,12 @@ export async function deleteLetter(journalId: string, letterId: string): Promise
   }
 }
 
-/* ---- KEEPSAKE FRAMES & JOURNAL META ---- */
+/* ---- KEEPSAKE FRAMES & JOURNAL META (NO REDUNDANT GET READ) ---- */
 export async function saveFrame(
   journalId: string,
   authorUid: string,
   frame: TriptychFrame,
+  isExisting = true,
 ): Promise<void> {
   const cleanJournalId = sanitizeId(journalId);
   const cleanUid = sanitizeId(authorUid);
@@ -1228,16 +1435,15 @@ export async function saveFrame(
   const commonFields = {
     section: frame.section,
     slotIndex: Math.max(0, Math.min(20, Math.round(frame.slotIndex))),
-    title: frame.title.trim().slice(0, 100) || 'Untitled Plate',
-    caption: frame.caption.trim().slice(0, 200),
-    dateLabel: frame.dateLabel.trim().slice(0, 50),
-    photoDataUrl: frame.photoDataUrl.slice(0, 260000),
+    title: sanitizeText(frame.title, 100) || 'Untitled Plate',
+    caption: sanitizeText(frame.caption, 200),
+    dateLabel: sanitizeText(frame.dateLabel, 50),
+    photoDataUrl: sanitizeSafeImageUrl(frame.photoDataUrl, 260000),
     updatedAt: serverTimestamp(),
   };
 
   try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
+    if (isExisting) {
       await updateDoc(ref, commonFields);
     } else {
       await setDoc(ref, {
@@ -1248,6 +1454,7 @@ export async function saveFrame(
         createdAt: serverTimestamp(),
       });
     }
+    invalidateCache(`frames_${cleanJournalId}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `journals/${cleanJournalId}/frames/${frameId}`);
   }
@@ -1260,12 +1467,13 @@ export async function updateJournalMeta(
   const cleanJournalId = sanitizeId(journalId);
   try {
     await updateDoc(doc(db, 'journals', cleanJournalId), {
-      coupleName: input.coupleName.trim().slice(0, 80) || 'Our Space',
-      issueTitle: input.issueTitle.trim().slice(0, 120) || 'Our Shared Path',
-      tagline: input.tagline.trim().slice(0, 240),
+      coupleName: sanitizeText(input.coupleName, 80) || 'Our Space',
+      issueTitle: sanitizeText(input.issueTitle, 120) || 'Our Shared Path',
+      tagline: sanitizeText(input.tagline, 240),
       startDate: sanitizeDate(input.startDate),
       updatedAt: serverTimestamp(),
     });
+    invalidateCache(`journal_${cleanJournalId}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `journals/${cleanJournalId}`);
   }

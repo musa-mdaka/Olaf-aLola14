@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Camera } from 'lucide-react';
 
+import { sanitizeSafeImageUrl } from '../lib/security';
+
 interface EditorialPlateProps {
   photoDataUrl?: string;
   title: string;
@@ -21,7 +23,8 @@ export function EditorialPlate({
   onEditPhoto,
 }: EditorialPlateProps) {
   const [imgFailed, setImgFailed] = useState(false);
-  const showImage = Boolean(photoDataUrl && !imgFailed);
+  const safeSrc = sanitizeSafeImageUrl(photoDataUrl, 300000);
+  const showImage = Boolean(safeSrc && !imgFailed);
 
   const surfaceClasses =
     variant === 'cover'
@@ -36,8 +39,10 @@ export function EditorialPlate({
     >
       {showImage ? (
         <img
-          src={photoDataUrl}
+          src={safeSrc}
           alt={title}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"

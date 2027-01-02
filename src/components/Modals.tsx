@@ -59,6 +59,7 @@ export function FrameEditorModal({
     >
       <form
         onSubmit={handleSubmit}
+        data-lenis-prevent
         className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 md:p-8 space-y-4"
       >
         <div className="flex items-center justify-between border-b border-[#E6DDD4] pb-4">
@@ -93,7 +94,7 @@ export function FrameEditorModal({
             <span>{photoDataUrl ? 'Choose Another Photo' : 'Upload Photo'}</span>
             <input
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,image/gif"
               onChange={handlePhotoUpload}
               className="sr-only"
             />
@@ -228,7 +229,10 @@ export function SpaceSettingsModal({
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 md:p-8 space-y-6">
+      <div
+        data-lenis-prevent
+        className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 md:p-8 space-y-6"
+      >
         <div className="flex items-center justify-between border-b border-[#E6DDD4] pb-4">
           <div>
             <p className="text-xs font-mono-tabular uppercase tracking-widest text-[#9E1B32]">

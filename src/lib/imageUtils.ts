@@ -1,8 +1,42 @@
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_INPUT_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+
 /**
- * Compresses an uploaded image file client-side to fit comfortably within
- * Firestore document payload bounds while keeping crisp editorial clarity.
+ * Validates file type via MIME allowlist AND magic bytes to reject spoofed SVG/HTML/JS uploads,
+ * then compresses client-side for fast uploads and bounded Firestore payload sizes.
  */
+async function hasValidImageSignature(file: File): Promise<boolean> {
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (header.length < 4) return false;
+  // JPEG: FF D8 FF
+  if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) return true;
+  // PNG: 89 50 4E 47
+  if (header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47) return true;
+  // GIF: 47 49 46 38
+  if (header[0] === 0x47 && header[1] === 0x49 && header[2] === 0x46 && header[3] === 0x38) return true;
+  // WEBP: RIFF....WEBP
+  if (
+    header.length >= 12 &&
+    header[0] === 0x52 && header[1] === 0x49 && header[2] === 0x46 && header[3] === 0x46 &&
+    header[8] === 0x57 && header[9] === 0x45 && header[10] === 0x42 && header[11] === 0x50
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export async function compressImageFile(file: File, maxDimension = 960, maxChars = 240000): Promise<string> {
+  if (!ALLOWED_IMAGE_MIMES.has(file.type.toLowerCase())) {
+    throw new Error('Please upload a JPG, PNG, WebP, or GIF image.');
+  }
+  if (file.size <= 0 || file.size > MAX_INPUT_FILE_BYTES) {
+    throw new Error('Image must be smaller than 10 MB.');
+  }
+  const validMagic = await hasValidImageSignature(file);
+  if (!validMagic) {
+    throw new Error('This file does not appear to be a valid image.');
+  }
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read selected image file.'));

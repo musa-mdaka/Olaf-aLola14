@@ -2,6 +2,7 @@ import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Bookmark, ImagePlus, MailOpen, PenLine, Trash2, X } from 'lucide-react';
 import { formatEditorialDate } from '../lib/dateUtils';
 import { compressImageFile } from '../lib/imageUtils';
+import { sanitizeSafeImageUrl } from '../lib/security';
 import type { LoveLetter, PartnerProfile } from '../types/journal';
 
 interface LettersSectionProps {
@@ -48,7 +49,7 @@ export function LettersSection({
 
   return (
     <section className="max-w-6xl mx-auto px-5 md:px-8 pt-8 md:pt-12 pb-16 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[#E6DDD4] pb-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[#E6DDD4] pb-6" data-gsap="hero">
         <div>
           <p className="text-xs font-mono-tabular uppercase tracking-[0.2em] text-[#9E1B32]">
             Correspondence · {coupleName}
@@ -86,13 +87,16 @@ export function LettersSection({
           {letters.map((letter) => (
             <article
               key={letter.id}
+              data-gsap="reveal"
               className="bg-white border border-[#E6DDD4] rounded-3xl overflow-hidden flex flex-col justify-between"
             >
-              {letter.mediaDataUrl && (
+              {sanitizeSafeImageUrl(letter.mediaDataUrl) && (
                 <div className="h-44 bg-[#F2ECE6] overflow-hidden">
                   <img
-                    src={letter.mediaDataUrl}
+                    src={sanitizeSafeImageUrl(letter.mediaDataUrl)}
                     alt={letter.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -175,7 +179,10 @@ export function LettersSection({
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-7 md:p-12 space-y-6">
+          <div
+            data-lenis-prevent
+            className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-2xl w-full max-h-[88vh] overflow-y-auto p-7 md:p-12 space-y-6"
+          >
             <div className="flex items-start justify-between gap-4 border-b border-[#E6DDD4] pb-5">
               <div>
                 <p className="text-xs font-mono-tabular uppercase tracking-widest text-[#9E1B32]">
@@ -197,10 +204,12 @@ export function LettersSection({
               </button>
             </div>
 
-            {openLetter.mediaDataUrl && (
+            {sanitizeSafeImageUrl(openLetter.mediaDataUrl) && (
               <img
-                src={openLetter.mediaDataUrl}
+                src={sanitizeSafeImageUrl(openLetter.mediaDataUrl)}
                 alt={openLetter.title}
+                loading="lazy"
+                decoding="async"
                 className="w-full max-h-80 object-cover rounded-2xl"
               />
             )}
@@ -298,6 +307,7 @@ function LetterComposerModal({
     >
       <form
         onSubmit={handleSubmit}
+        data-lenis-prevent
         className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 space-y-4"
       >
         <div className="flex items-center justify-between border-b border-[#E6DDD4] pb-3">
@@ -397,14 +407,20 @@ function LetterComposerModal({
         />
 
         <div className="space-y-2">
-          {mediaDataUrl && (
-            <img src={mediaDataUrl} alt="Letter keepsake" className="w-full max-h-44 object-cover rounded-xl" />
+          {sanitizeSafeImageUrl(mediaDataUrl) && (
+            <img
+              src={sanitizeSafeImageUrl(mediaDataUrl)}
+              alt="Letter keepsake"
+              loading="lazy"
+              decoding="async"
+              className="w-full max-h-44 object-cover rounded-xl"
+            />
           )}
           <div className="flex items-center gap-3">
             <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#D8CDC3] bg-white text-xs font-medium cursor-pointer">
               <ImagePlus className="w-4 h-4" />
               <span>{mediaDataUrl ? 'Change Photo' : 'Attach Photo / Media'}</span>
-              <input type="file" accept="image/*" onChange={handleUpload} className="sr-only" />
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleUpload} className="sr-only" />
             </label>
             {mediaDataUrl && (
               <button type="button" onClick={() => setMediaDataUrl('')} className="text-xs text-[#9E1B32] cursor-pointer">

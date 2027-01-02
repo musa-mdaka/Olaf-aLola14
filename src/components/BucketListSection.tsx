@@ -2,6 +2,7 @@ import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Check, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { formatEditorialDate } from '../lib/dateUtils';
 import { compressImageFile } from '../lib/imageUtils';
+import { sanitizeSafeImageUrl } from '../lib/security';
 import type { BucketItem, PartnerProfile } from '../types/journal';
 
 interface BucketListSectionProps {
@@ -54,7 +55,7 @@ export function BucketListSection({
 
   return (
     <section className="max-w-6xl mx-auto px-5 md:px-8 pt-8 md:pt-12 pb-16 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[#E6DDD4] pb-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[#E6DDD4] pb-6" data-gsap="hero">
         <div className="space-y-2 max-w-xl">
           <p className="text-xs font-mono-tabular uppercase tracking-[0.2em] text-[#9E1B32]">
             Shared Bucket List · {doneCount} of {items.length} Done
@@ -131,15 +132,18 @@ export function BucketListSection({
           {filtered.map((item) => (
             <article
               key={item.id}
+              data-gsap="reveal"
               className={`bg-white border rounded-2xl overflow-hidden transition-colors flex flex-col ${
                 item.completed ? 'border-[#9E1B32]/30' : 'border-[#E6DDD4]'
               }`}
             >
-              {item.photoDataUrl && (
+              {sanitizeSafeImageUrl(item.photoDataUrl) && (
                 <div className="h-44 bg-[#F2ECE6] overflow-hidden">
                   <img
-                    src={item.photoDataUrl}
+                    src={sanitizeSafeImageUrl(item.photoDataUrl)}
                     alt={item.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -316,6 +320,7 @@ function BucketItemModal({
     >
       <form
         onSubmit={handleSubmit}
+        data-lenis-prevent
         className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 space-y-4"
       >
         <div className="flex items-center justify-between border-b border-[#E6DDD4] pb-3">
@@ -387,14 +392,20 @@ function BucketItemModal({
         </div>
 
         <div className="space-y-2">
-          {photoDataUrl && (
-            <img src={photoDataUrl} alt="Preview" className="w-full max-h-48 object-cover rounded-xl" />
+          {sanitizeSafeImageUrl(photoDataUrl) && (
+            <img
+              src={sanitizeSafeImageUrl(photoDataUrl)}
+              alt="Preview"
+              loading="lazy"
+              decoding="async"
+              className="w-full max-h-48 object-cover rounded-xl"
+            />
           )}
           <div className="flex items-center gap-3">
             <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#D8CDC3] bg-white text-xs font-medium cursor-pointer">
               <ImagePlus className="w-4 h-4" />
               <span>{photoDataUrl ? 'Change Photo' : 'Attach Photo'}</span>
-              <input type="file" accept="image/*" onChange={handleUpload} className="sr-only" />
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleUpload} className="sr-only" />
             </label>
             {photoDataUrl && (
               <button

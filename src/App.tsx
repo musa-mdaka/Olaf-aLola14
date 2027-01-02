@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, reload, type User } from 'firebase/auth';
 import { Eye, PenSquare, Settings } from 'lucide-react';
 import { AlbumSection } from './components/AlbumSection';
 import {
   CoupleOnboarding,
+  EmailVerificationGate,
   PartnerProfilePicker,
   PrivateSignInGate,
   ProfileEditorModal,
@@ -32,8 +33,11 @@ import {
   deleteLetter,
   deletePostComment,
   ensureStarterProfiles,
+  getCachedSpaceBootstrap,
   joinJournalByInvite,
   loadUserJournalContext,
+  requestPasswordReset,
+  resendVerificationEmail,
   saveAlbumPhoto,
   saveBucketItem,
   saveCookbookDish,
@@ -42,12 +46,16 @@ import {
   saveFrame,
   saveLetter,
   savePartnerProfile,
+  signInWithEmail,
   signInWithGoogle,
   signOutUser,
+  signUpWithEmail,
   subscribeToCoupleSpace,
   togglePostReaction,
   updateJournalMeta,
 } from './lib/journalService';
+import { sanitizeSafeImageUrl } from './lib/security';
+import { useLenisScroll, useSectionMotion } from './lib/useMotion';
 import type {
   AlbumPhoto,
   AppTab,
@@ -68,6 +76,7 @@ function AppInner() {
   const [user, setUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
 
   const [loadingSpace, setLoadingSpace] = useState(false);
   const [journal, setJournal] = useState<Journal | null>(null);
@@ -92,14 +101,60 @@ function AppInner() {
   const [toast, setToast] = useState<string | null>(null);
 
   const seededRef = useRef<string | null>(null);
+  const [verifiedTick, setVerifiedTick] = useState(0);
+  const isVerifiedUser = Boolean(user?.emailVerified || verifiedTick > 0);
   const showCookbook = isChefEmail(user?.email);
   const canEdit = viewMode === 'admin';
+
+  // Smooth scrolling (Lenis) + GSAP scroll-triggered editorial motion
+  const mainAppVisible = Boolean(user && isVerifiedUser && journal && activeProfileId);
+  const lenisRef = useLenisScroll(mainAppVisible);
+  const motionContainerRef = useSectionMotion(`${activeTab}-${mainAppVisible}`);
 
   const notify = (message: string) => {
     setToast(message);
     window.setTimeout(() => {
       setToast((prev) => (prev === message ? null : prev));
     }, 3200);
+  };
+
+  const resetSpaceState = () => {
+    setJournal(null);
+    setProfiles([]);
+    setMembers([]);
+    setPosts([]);
+    setFavThings([]);
+    setAlbum([]);
+    setBucket([]);
+    setLetters([]);
+    setFrames([]);
+    setCookbook([]);
+    seededRef.current = null;
+  };
+
+  const hydrateUserSpace = async (nextUser: User) => {
+    setLoadingSpace(true);
+    try {
+      const ctx = await loadUserJournalContext(nextUser);
+      setJournal(ctx.journal);
+
+      if (ctx.journal) {
+        // Hydrate cached settings, profiles, members, and frames immediately
+        const cached = getCachedSpaceBootstrap(ctx.journal.id);
+        if (cached.profiles.length > 0) setProfiles(cached.profiles);
+        if (cached.members.length > 0) setMembers(cached.members);
+        if (cached.frames.length > 0) setFrames(cached.frames);
+
+        if (seededRef.current !== ctx.journal.id) {
+          seededRef.current = ctx.journal.id;
+          await ensureStarterProfiles(ctx.journal.id, ctx.journal.ownerId, isChefEmail(nextUser.email));
+        }
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not load your couple space.');
+    } finally {
+      setLoadingSpace(false);
+    }
   };
 
   // Auth listener
@@ -110,39 +165,24 @@ function AppInner() {
       setActiveProfileId(null);
 
       if (!nextUser) {
-        setJournal(null);
-        setProfiles([]);
-        setMembers([]);
-        setPosts([]);
-        setFavThings([]);
-        setAlbum([]);
-        setBucket([]);
-        setLetters([]);
-        setFrames([]);
-        setCookbook([]);
-        seededRef.current = null;
+        resetSpaceState();
         return;
       }
 
-      setLoadingSpace(true);
-      try {
-        const ctx = await loadUserJournalContext(nextUser);
-        setJournal(ctx.journal);
-        if (ctx.journal && seededRef.current !== ctx.journal.id) {
-          seededRef.current = ctx.journal.id;
-          await ensureStarterProfiles(ctx.journal.id, ctx.journal.ownerId, isChefEmail(nextUser.email));
-        }
-      } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Could not load your couple space.');
-      } finally {
+      if (!nextUser.emailVerified) {
+        resetSpaceState();
         setLoadingSpace(false);
+        return;
       }
+
+      await hydrateUserSpace(nextUser);
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Real-time subscriptions when a journal is loaded
+  // Real-time subscriptions when a verified user has a journal
   useEffect(() => {
-    if (!user || !journal?.id) return;
+    if (!user || !isVerifiedUser || !journal?.id) return;
     return subscribeToCoupleSpace(journal.id, showCookbook, {
       onJournal: setJournal,
       onProfiles: setProfiles,
@@ -155,7 +195,7 @@ function AppInner() {
       onFrames: setFrames,
       onCookbook: showCookbook ? setCookbook : undefined,
     });
-  }, [user, journal?.id, showCookbook]);
+  }, [user, isVerifiedUser, journal?.id, showCookbook]);
 
   // If a non-chef user somehow lands on BBB tab, bounce back to Home
   useEffect(() => {
@@ -179,9 +219,10 @@ function AppInner() {
     [bucket],
   );
 
-  const handleSignIn = async () => {
+  const handleGoogleSignIn = async () => {
     setAuthBusy(true);
     setAuthError('');
+    setAuthNotice('');
     try {
       await signInWithGoogle();
     } catch (err) {
@@ -191,7 +232,90 @@ function AppInner() {
     }
   };
 
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await signInWithEmail(email, password);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleEmailSignUp = async (email: string, password: string) => {
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await signUpWithEmail(email, password);
+      setAuthNotice('Account created. Check your inbox to verify your email.');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to create account.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handlePasswordReset = async (email: string) => {
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await requestPasswordReset(email);
+      setAuthNotice('If an account exists for that email, a password reset link is on its way.');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not send reset email.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!user) return;
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await resendVerificationEmail(user);
+      setAuthNotice('Verification link sent. Check your inbox and spam folder.');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not resend verification email.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    if (!user) return;
+    setAuthBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await reload(user);
+      const current = auth.currentUser;
+      if (current?.emailVerified) {
+        // Force-refresh JWT so Firestore rules receive email_verified: true immediately
+        await current.getIdToken(true);
+        setUser(current);
+        setVerifiedTick((t) => t + 1);
+        await hydrateUserSpace(current);
+      } else {
+        setAuthError('Email is not verified yet. Please open the link in your inbox first.');
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not check verification status.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleSignOut = async () => {
+    setAuthError('');
+    setAuthNotice('');
+    setVerifiedTick(0);
     await signOutUser();
     setActiveProfileId(null);
     setActiveTab('home');
@@ -217,7 +341,26 @@ function AppInner() {
       <PrivateSignInGate
         busy={authBusy}
         error={authError}
-        onSignIn={handleSignIn}
+        notice={authNotice}
+        onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
+      />
+    );
+  }
+
+  /* ---------- UNVERIFIED EMAIL GATE ---------- */
+  if (!isVerifiedUser) {
+    return (
+      <EmailVerificationGate
+        email={user.email || ''}
+        busy={authBusy}
+        notice={authNotice}
+        error={authError}
+        onResend={handleResendVerification}
+        onRefresh={handleRefreshVerification}
+        onSignOut={handleSignOut}
       />
     );
   }
@@ -270,8 +413,8 @@ function AppInner() {
           <ProfileEditorModal
             profile={editingProfile}
             onClose={() => setProfileModalOpen(false)}
-            onSave={async (data) => {
-              await savePartnerProfile(journal.id, journal.ownerId, data);
+            onSave={async (data, isExisting) => {
+              await savePartnerProfile(journal.id, journal.ownerId, data, isExisting);
               notify('Profile saved.');
             }}
           />
@@ -280,9 +423,11 @@ function AppInner() {
     );
   }
 
+  const safeActiveAvatar = sanitizeSafeImageUrl(activeProfile.avatarDataUrl);
+
   /* ---------- MAIN AUTHENTICATED APP ---------- */
   return (
-    <div className="min-h-screen bg-[#FAF7F4] text-[#1A1516] pb-28">
+    <div ref={motionContainerRef} className="min-h-screen bg-[#FAF7F4] text-[#1A1516] pb-28">
       {/* Compact 3-Zone Top Header */}
       <header className="sticky top-0 z-30 h-16 bg-[#FAF7F4]/90 backdrop-blur-md border-b border-[#E6DDD4]">
         <div className="max-w-6xl mx-auto h-full px-4 md:px-8 flex items-center justify-between gap-3">
@@ -304,10 +449,12 @@ function AppInner() {
               className="w-6 h-6 rounded-full overflow-hidden flex items-center justify-center text-[10px] font-semibold text-white shrink-0"
               style={{ backgroundColor: activeProfile.avatarColor || '#9E1B32' }}
             >
-              {activeProfile.avatarDataUrl ? (
+              {safeActiveAvatar ? (
                 <img
-                  src={activeProfile.avatarDataUrl}
+                  src={safeActiveAvatar}
                   alt={activeProfile.displayName}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover"
                 />
               ) : (
@@ -362,15 +509,50 @@ function AppInner() {
               lettersCount={letters.length}
               canEdit={canEdit}
               onSavePost={async (data, existing) => {
-                await saveFeedPost(journal.id, user.uid, data, existing);
-                notify(existing ? 'Memory updated.' : 'Shared to your feed.');
+                const previous = posts;
+                if (existing) {
+                  setPosts((prev) =>
+                    prev.map((p) => (p.id === existing.id ? { ...p, ...data, updatedAt: Date.now() } : p)),
+                  );
+                }
+                try {
+                  await saveFeedPost(journal.id, user.uid, data, existing);
+                  notify(existing ? 'Memory updated.' : 'Shared to your feed.');
+                } catch (err) {
+                  if (existing) setPosts(previous);
+                  throw err;
+                }
               }}
               onDeletePost={async (postId) => {
-                await deleteFeedPost(journal.id, postId);
-                notify('Post removed.');
+                const previous = posts;
+                setPosts((prev) => prev.filter((p) => p.id !== postId));
+                try {
+                  await deleteFeedPost(journal.id, postId);
+                  notify('Post removed.');
+                } catch (err) {
+                  setPosts(previous);
+                  notify(err instanceof Error ? err.message : 'Could not delete post.');
+                }
               }}
               onToggleReaction={async (post: FeedPost, key: ReactionKey) => {
-                await togglePostReaction(journal.id, post, key, activeProfile.id);
+                const previous = posts;
+                const currentList = post.reactions?.[key] ?? [];
+                const nextList = currentList.includes(activeProfile.id)
+                  ? currentList.filter((id) => id !== activeProfile.id)
+                  : [...currentList, activeProfile.id];
+                setPosts((prev) =>
+                  prev.map((p) =>
+                    p.id === post.id
+                      ? { ...p, reactions: { ...p.reactions, [key]: nextList } }
+                      : p,
+                  ),
+                );
+                try {
+                  await togglePostReaction(journal.id, post, key, activeProfile.id);
+                } catch (err) {
+                  setPosts(previous);
+                  notify(err instanceof Error ? err.message : 'Could not update reaction.');
+                }
               }}
               onAddComment={async (postId, text) => {
                 await addPostComment(journal.id, postId, user.uid, activeProfile, text);
@@ -379,12 +561,30 @@ function AppInner() {
                 await deletePostComment(journal.id, postId, commentId);
               }}
               onSaveFavThing={async (data, existingId) => {
-                await saveFavoriteThing(journal.id, user.uid, data, existingId);
-                notify(existingId ? 'Card updated.' : 'Added to Favourite Things.');
+                const previous = favThings;
+                if (existingId) {
+                  setFavThings((prev) =>
+                    prev.map((f) => (f.id === existingId ? { ...f, ...data, updatedAt: Date.now() } : f)),
+                  );
+                }
+                try {
+                  await saveFavoriteThing(journal.id, user.uid, data, existingId);
+                  notify(existingId ? 'Card updated.' : 'Added to Favourite Things.');
+                } catch (err) {
+                  if (existingId) setFavThings(previous);
+                  throw err;
+                }
               }}
               onDeleteFavThing={async (favId) => {
-                await deleteFavoriteThing(journal.id, favId);
-                notify('Card removed.');
+                const previous = favThings;
+                setFavThings((prev) => prev.filter((f) => f.id !== favId));
+                try {
+                  await deleteFavoriteThing(journal.id, favId);
+                  notify('Card removed.');
+                } catch (err) {
+                  setFavThings(previous);
+                  notify(err instanceof Error ? err.message : 'Could not remove card.');
+                }
               }}
             />
 
@@ -404,12 +604,31 @@ function AppInner() {
             activeProfile={activeProfile}
             canEdit={canEdit}
             onSavePhoto={async (data, existingId) => {
-              await saveAlbumPhoto(journal.id, user.uid, data, existingId);
-              notify(existingId ? 'Photo updated.' : 'Added to your album.');
+              const previous = album;
+              if (existingId) {
+                setAlbum((prev) =>
+                  prev.map((p) => (p.id === existingId ? { ...p, ...data, updatedAt: Date.now() } : p)),
+                );
+              }
+              try {
+                await saveAlbumPhoto(journal.id, user.uid, data, existingId);
+                notify(existingId ? 'Photo updated.' : 'Added to your album.');
+              } catch (err) {
+                if (existingId) setAlbum(previous);
+                notify(err instanceof Error ? err.message : 'Could not save photo.');
+                throw err;
+              }
             }}
             onDeletePhoto={async (photoId) => {
-              await deleteAlbumPhoto(journal.id, photoId);
-              notify('Photo removed.');
+              const previous = album;
+              setAlbum((prev) => prev.filter((p) => p.id !== photoId));
+              try {
+                await deleteAlbumPhoto(journal.id, photoId);
+                notify('Photo removed.');
+              } catch (err) {
+                setAlbum(previous);
+                notify(err instanceof Error ? err.message : 'Could not remove photo.');
+              }
             }}
           />
         )}
@@ -420,12 +639,31 @@ function AppInner() {
             activeProfile={activeProfile}
             canEdit={canEdit}
             onSaveItem={async (data, existingId) => {
-              await saveBucketItem(journal.id, user.uid, data, existingId);
-              notify(existingId ? 'Bucket list updated.' : 'Added to bucket list.');
+              const previous = bucket;
+              if (existingId) {
+                setBucket((prev) =>
+                  prev.map((b) => (b.id === existingId ? { ...b, ...data, updatedAt: Date.now() } : b)),
+                );
+              }
+              try {
+                await saveBucketItem(journal.id, user.uid, data, existingId);
+                notify(existingId ? 'Bucket list updated.' : 'Added to bucket list.');
+              } catch (err) {
+                if (existingId) setBucket(previous);
+                notify(err instanceof Error ? err.message : 'Could not save bucket item.');
+                throw err;
+              }
             }}
             onDeleteItem={async (itemId) => {
-              await deleteBucketItem(journal.id, itemId);
-              notify('Item removed.');
+              const previous = bucket;
+              setBucket((prev) => prev.filter((b) => b.id !== itemId));
+              try {
+                await deleteBucketItem(journal.id, itemId);
+                notify('Item removed.');
+              } catch (err) {
+                setBucket(previous);
+                notify(err instanceof Error ? err.message : 'Could not remove item.');
+              }
             }}
           />
         )}
@@ -438,12 +676,31 @@ function AppInner() {
             activeProfile={activeProfile}
             canEdit={canEdit}
             onSaveLetter={async (data, existingId) => {
-              await saveLetter(journal.id, user.uid, data, existingId);
-              notify(existingId ? 'Letter updated.' : 'Letter saved.');
+              const previous = letters;
+              if (existingId) {
+                setLetters((prev) =>
+                  prev.map((l) => (l.id === existingId ? { ...l, ...data, updatedAt: Date.now() } : l)),
+                );
+              }
+              try {
+                await saveLetter(journal.id, user.uid, data, existingId);
+                notify(existingId ? 'Letter updated.' : 'Letter saved.');
+              } catch (err) {
+                if (existingId) setLetters(previous);
+                notify(err instanceof Error ? err.message : 'Could not save letter.');
+                throw err;
+              }
             }}
             onDeleteLetter={async (letterId) => {
-              await deleteLetter(journal.id, letterId);
-              notify('Letter removed.');
+              const previous = letters;
+              setLetters((prev) => prev.filter((l) => l.id !== letterId));
+              try {
+                await deleteLetter(journal.id, letterId);
+                notify('Letter removed.');
+              } catch (err) {
+                setLetters(previous);
+                notify(err instanceof Error ? err.message : 'Could not remove letter.');
+              }
             }}
           />
         )}
@@ -456,12 +713,31 @@ function AppInner() {
             activeProfile={activeProfile}
             canEdit={canEdit}
             onSaveDish={async (data, existingId) => {
-              await saveCookbookDish(journal.id, user.uid, data, existingId);
-              notify(existingId ? 'Dish updated.' : 'Added to The Big Back Book.');
+              const previous = cookbook;
+              if (existingId) {
+                setCookbook((prev) =>
+                  prev.map((d) => (d.id === existingId ? { ...d, ...data, updatedAt: Date.now() } : d)),
+                );
+              }
+              try {
+                await saveCookbookDish(journal.id, user.uid, data, existingId);
+                notify(existingId ? 'Dish updated.' : 'Added to The Big Back Book.');
+              } catch (err) {
+                if (existingId) setCookbook(previous);
+                notify(err instanceof Error ? err.message : 'Could not save dish.');
+                throw err;
+              }
             }}
             onDeleteDish={async (dishId) => {
-              await deleteCookbookDish(journal.id, dishId);
-              notify('Dish removed.');
+              const previous = cookbook;
+              setCookbook((prev) => prev.filter((d) => d.id !== dishId));
+              try {
+                await deleteCookbookDish(journal.id, dishId);
+                notify('Dish removed.');
+              } catch (err) {
+                setCookbook(previous);
+                notify(err instanceof Error ? err.message : 'Could not remove dish.');
+              }
             }}
             onAddComment={async (dishId, text) => {
               await addDishComment(journal.id, dishId, user.uid, activeProfile.displayName, text);
@@ -479,7 +755,11 @@ function AppInner() {
         showCookbook={showCookbook}
         onSelectTab={(tab) => {
           setActiveTab(tab);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          if (lenisRef.current) {
+            lenisRef.current.scrollTo(0, { immediate: false });
+          } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
         }}
       />
 
@@ -489,8 +769,15 @@ function AppInner() {
           frame={editingFrame}
           onClose={() => setEditingFrame(null)}
           onSave={async (updated) => {
-            await saveFrame(journal.id, user.uid, updated);
-            notify('Keepsake frame saved.');
+            const previous = frames;
+            setFrames((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+            try {
+              await saveFrame(journal.id, user.uid, updated, true);
+              notify('Keepsake frame saved.');
+            } catch (err) {
+              setFrames(previous);
+              throw err;
+            }
           }}
         />
       )}
@@ -504,8 +791,15 @@ function AppInner() {
           userEmail={user.email}
           onClose={() => setSettingsOpen(false)}
           onUpdateMeta={async (meta) => {
-            await updateJournalMeta(journal.id, meta);
-            notify('Space settings saved.');
+            const previous = journal;
+            setJournal({ ...journal, ...meta });
+            try {
+              await updateJournalMeta(journal.id, meta);
+              notify('Space settings saved.');
+            } catch (err) {
+              setJournal(previous);
+              throw err;
+            }
           }}
           onGenerateInvite={async () => {
             const invite = await createPartnerInvite(journal.id, user.uid, activeProfile.displayName);

@@ -14,6 +14,7 @@ import {
 import { computeAnniversaryMetrics, formatEditorialDate, formatTabularDate } from '../lib/dateUtils';
 import { compressImageFile } from '../lib/imageUtils';
 import { subscribeToPostComments } from '../lib/journalService';
+import { sanitizeSafeImageUrl } from '../lib/security';
 import type {
   FavoriteThing,
   FeedComment,
@@ -95,7 +96,7 @@ export function HomeFeedSection({
       {/* 1. PATH OVERVIEW + COUNTS & DATES */}
       <section className="pt-8 md:pt-12 border-b border-[#E6DDD4] pb-12">
         <div className="max-w-6xl mx-auto px-5 md:px-8 space-y-8">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6" data-gsap="hero">
             <div className="space-y-3 max-w-2xl">
               <p className="text-xs font-mono-tabular uppercase tracking-[0.2em] text-[#9E1B32]">
                 Est. {formatEditorialDate(journal.startDate)} · Signed in as {activeProfile.displayName}
@@ -124,11 +125,14 @@ export function HomeFeedSection({
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 pt-4 border-t border-[#E6DDD4]">
-            <div className="bg-white border border-[#E6DDD4] rounded-2xl p-5">
+            <div className="bg-white border border-[#E6DDD4] rounded-2xl p-5" data-gsap="reveal">
               <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#6B585B]">
                 Days Together
               </p>
-              <p className="mt-1 font-editorial text-4xl sm:text-5xl font-semibold text-[#1A1516] font-mono-tabular">
+              <p
+                className="mt-1 font-editorial text-4xl sm:text-5xl font-semibold text-[#1A1516] font-mono-tabular"
+                data-gsap-count={metrics.daysTogether}
+              >
                 {metrics.daysTogether}
               </p>
               <p className="mt-1 text-xs text-[#6B585B]">
@@ -136,11 +140,14 @@ export function HomeFeedSection({
               </p>
             </div>
 
-            <div className="bg-white border border-[#E6DDD4] rounded-2xl p-5">
+            <div className="bg-white border border-[#E6DDD4] rounded-2xl p-5" data-gsap="reveal">
               <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#6B585B]">
                 Months Together
               </p>
-              <p className="mt-1 font-editorial text-4xl sm:text-5xl font-semibold text-[#1A1516] font-mono-tabular">
+              <p
+                className="mt-1 font-editorial text-4xl sm:text-5xl font-semibold text-[#1A1516] font-mono-tabular"
+                data-gsap-count={metrics.monthsTogether}
+              >
                 {metrics.monthsTogether}
               </p>
               <p className="mt-1 text-xs text-[#6B585B]">
@@ -148,11 +155,15 @@ export function HomeFeedSection({
               </p>
             </div>
 
-            <div className="bg-white border border-[#E6DDD4] rounded-2xl p-5">
+            <div className="bg-white border border-[#E6DDD4] rounded-2xl p-5" data-gsap="reveal">
               <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#6B585B]">
                 Next Anniversary
               </p>
-              <p className="mt-1 font-editorial text-4xl sm:text-5xl font-semibold text-[#9E1B32] font-mono-tabular">
+              <p
+                className="mt-1 font-editorial text-4xl sm:text-5xl font-semibold text-[#9E1B32] font-mono-tabular"
+                data-gsap-count={metrics.isAnniversaryDay ? undefined : metrics.daysUntilNextAnniversary}
+                data-gsap-suffix={metrics.isAnniversaryDay ? undefined : 'd'}
+              >
                 {metrics.isAnniversaryDay ? 'Today' : `${metrics.daysUntilNextAnniversary}d`}
               </p>
               <p className="mt-1 text-xs text-[#6B585B]">
@@ -160,11 +171,14 @@ export function HomeFeedSection({
               </p>
             </div>
 
-            <div className="bg-white border border-[#E6DDD4] rounded-2xl p-5">
+            <div className="bg-white border border-[#E6DDD4] rounded-2xl p-5" data-gsap="reveal">
               <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-[#6B585B]">
                 Shared Archive
               </p>
-              <p className="mt-1 font-editorial text-4xl sm:text-5xl font-semibold text-[#1A1516] font-mono-tabular">
+              <p
+                className="mt-1 font-editorial text-4xl sm:text-5xl font-semibold text-[#1A1516] font-mono-tabular"
+                data-gsap-count={posts.length + albumCount}
+              >
                 {posts.length + albumCount}
               </p>
               <p className="mt-1 text-xs text-[#6B585B]">
@@ -240,10 +254,12 @@ export function HomeFeedSection({
                 className="snap-start shrink-0 w-[280px] sm:w-[320px] bg-white border border-[#E6DDD4] rounded-2xl overflow-hidden flex flex-col"
               >
                 <div className="aspect-[4/3] bg-[#F2ECE6] overflow-hidden relative">
-                  {item.photoDataUrl ? (
+                  {sanitizeSafeImageUrl(item.photoDataUrl) ? (
                     <img
-                      src={item.photoDataUrl}
+                      src={sanitizeSafeImageUrl(item.photoDataUrl)}
                       alt={item.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -359,10 +375,12 @@ export function HomeFeedSection({
                 onClick={() => setFeedLayout('feed')}
                 className="group relative aspect-square bg-[#F2ECE6] rounded-2xl overflow-hidden text-left cursor-pointer"
               >
-                {post.mediaDataUrl ? (
+                {sanitizeSafeImageUrl(post.mediaDataUrl) ? (
                   <img
-                    src={post.mediaDataUrl}
+                    src={sanitizeSafeImageUrl(post.mediaDataUrl)}
                     alt={post.caption || post.authorName}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                 ) : (
@@ -456,6 +474,7 @@ function FeedPostCard({
   const [comments, setComments] = useState<FeedComment[]>([]);
   const [commentText, setCommentText] = useState('');
   const [sending, setSending] = useState(false);
+  const [commentError, setCommentError] = useState('');
 
   useEffect(() => {
     if (!showComments) return;
@@ -463,21 +482,53 @@ function FeedPostCard({
   }, [journalId, post.id, showComments]);
 
   const authorProfile = profiles.find((p) => p.id === post.profileId);
+  const safeAvatarUrl = sanitizeSafeImageUrl(authorProfile?.avatarDataUrl);
+  const safeMediaUrl = sanitizeSafeImageUrl(post.mediaDataUrl);
 
   const handleComment = async (e: FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
+    const trimmed = commentText.trim();
+    if (!trimmed) return;
+    const tempId = `opt_${Date.now()}`;
+    const optimisticComment: FeedComment = {
+      id: tempId,
+      journalId,
+      postId: post.id,
+      authorId: activeProfile.ownerId,
+      profileId: activeProfile.id,
+      authorName: activeProfile.displayName,
+      text: trimmed,
+      createdAt: Date.now(),
+    };
+    setCommentError('');
+    setComments((prev) => [...prev, optimisticComment]);
+    setCommentText('');
     setSending(true);
     try {
-      await onAddComment(commentText.trim());
-      setCommentText('');
+      await onAddComment(trimmed);
+    } catch (err) {
+      setComments((prev) => prev.filter((c) => c.id !== tempId));
+      setCommentText(trimmed);
+      setCommentError(err instanceof Error ? err.message : 'Could not post comment.');
     } finally {
       setSending(false);
     }
   };
 
+  const handleDeleteCommentOptimistic = async (commentId: string) => {
+    const previous = comments;
+    setCommentError('');
+    setComments((prev) => prev.filter((c) => c.id !== commentId));
+    try {
+      await onDeleteComment(commentId);
+    } catch (err) {
+      setComments(previous);
+      setCommentError(err instanceof Error ? err.message : 'Could not remove comment.');
+    }
+  };
+
   return (
-    <article className="bg-white border border-[#E6DDD4] rounded-3xl overflow-hidden">
+    <article className="bg-white border border-[#E6DDD4] rounded-3xl overflow-hidden" data-gsap="reveal">
       {/* Header */}
       <div className="px-5 py-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -485,10 +536,12 @@ function FeedPostCard({
             className="w-10 h-10 rounded-full overflow-hidden flex items-center justify-center text-white text-sm font-semibold shrink-0"
             style={{ backgroundColor: authorProfile?.avatarColor || '#9E1B32' }}
           >
-            {authorProfile?.avatarDataUrl ? (
+            {safeAvatarUrl ? (
               <img
-                src={authorProfile.avatarDataUrl}
+                src={safeAvatarUrl}
                 alt={post.authorName}
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -535,11 +588,13 @@ function FeedPostCard({
       </div>
 
       {/* Media */}
-      {post.mediaDataUrl && (
+      {safeMediaUrl && (
         <div className="bg-[#F2ECE6] max-h-[560px] overflow-hidden">
           <img
-            src={post.mediaDataUrl}
+            src={safeMediaUrl}
             alt={post.caption || post.authorName}
+            loading="lazy"
+            decoding="async"
             className="w-full max-h-[560px] object-cover"
           />
         </div>
@@ -596,20 +651,23 @@ function FeedPostCard({
 
         {showComments && (
           <div className="pt-3 border-t border-[#EFE7E0] space-y-3">
+            {commentError && (
+              <p className="text-[11px] text-[#9E1B32] bg-[#9E1B32]/10 px-3 py-1.5 rounded-lg">{commentError}</p>
+            )}
             {comments.length === 0 ? (
               <p className="text-xs text-[#6B585B]">No comments yet — leave a note below.</p>
             ) : (
-              <div className="space-y-2.5 max-h-56 overflow-y-auto">
+              <div className="space-y-2.5 max-h-56 overflow-y-auto" data-lenis-prevent>
                 {comments.map((c) => (
                   <div key={c.id} className="flex items-start justify-between gap-2 text-xs">
                     <p className="text-[#241B1D] leading-relaxed">
                       <span className="font-semibold text-[#1A1516] mr-1.5">{c.authorName}</span>
                       {c.text}
                     </p>
-                    {canEdit && (
+                    {canEdit && !c.id.startsWith('opt_') && (
                       <button
                         type="button"
-                        onClick={() => void onDeleteComment(c.id)}
+                        onClick={() => void handleDeleteCommentOptimistic(c.id)}
                         aria-label="Delete comment"
                         className="text-[#9E8B8F] hover:text-[#9E1B32] shrink-0 cursor-pointer"
                       >
@@ -720,6 +778,7 @@ function FeedPostModal({
     >
       <form
         onSubmit={handleSubmit}
+        data-lenis-prevent
         className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 space-y-4"
       >
         <div className="flex items-center justify-between border-b border-[#E6DDD4] pb-3">
@@ -734,14 +793,20 @@ function FeedPostModal({
         {error && <p className="text-xs text-[#9E1B32] bg-[#9E1B32]/10 px-3 py-2 rounded-lg">{error}</p>}
 
         <div className="space-y-2">
-          {mediaDataUrl && (
-            <img src={mediaDataUrl} alt="Preview" className="w-full max-h-60 object-cover rounded-2xl" />
+          {sanitizeSafeImageUrl(mediaDataUrl) && (
+            <img
+              src={sanitizeSafeImageUrl(mediaDataUrl)}
+              alt="Preview"
+              loading="lazy"
+              decoding="async"
+              className="w-full max-h-60 object-cover rounded-2xl"
+            />
           )}
           <div className="flex items-center gap-3">
             <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#D8CDC3] bg-white text-xs font-medium hover:border-[#9E1B32] cursor-pointer">
               <ImagePlus className="w-4 h-4" />
               <span>{mediaDataUrl ? 'Change Photo' : 'Upload Photo'}</span>
-              <input type="file" accept="image/*" onChange={handleUpload} className="sr-only" />
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleUpload} className="sr-only" />
             </label>
             {mediaDataUrl && (
               <button
@@ -883,6 +948,7 @@ function FavThingModal({
     >
       <form
         onSubmit={handleSubmit}
+        data-lenis-prevent
         className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 sm:p-7 space-y-4"
       >
         <div className="flex items-center justify-between border-b border-[#E6DDD4] pb-3">
@@ -945,14 +1011,20 @@ function FavThingModal({
         </div>
 
         <div className="space-y-2">
-          {photoDataUrl && (
-            <img src={photoDataUrl} alt="Preview" className="w-full h-36 object-cover rounded-xl" />
+          {sanitizeSafeImageUrl(photoDataUrl) && (
+            <img
+              src={sanitizeSafeImageUrl(photoDataUrl)}
+              alt="Preview"
+              loading="lazy"
+              decoding="async"
+              className="w-full h-36 object-cover rounded-xl"
+            />
           )}
           <div className="flex items-center gap-3">
             <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#D8CDC3] bg-white text-xs font-medium cursor-pointer">
               <ImagePlus className="w-3.5 h-3.5" />
               <span>{photoDataUrl ? 'Change Photo' : 'Add Photo'}</span>
-              <input type="file" accept="image/*" onChange={handleUpload} className="sr-only" />
+              <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleUpload} className="sr-only" />
             </label>
             {photoDataUrl && (
               <button

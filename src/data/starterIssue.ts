@@ -9,10 +9,12 @@ import type {
   TriptychFrame,
 } from '../types/journal';
 
+import { normalizeEmail } from '../lib/security';
+
 export const CHEF_EMAIL = 'musamdpu@gmail.com';
 
 export function isChefEmail(email?: string | null): boolean {
-  return Boolean(email && email.trim().toLowerCase() === CHEF_EMAIL);
+  return normalizeEmail(email) === CHEF_EMAIL;
 }
 
 export const DEFAULT_AVATAR_COLORS = [

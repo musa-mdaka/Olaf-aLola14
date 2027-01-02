@@ -86,7 +86,10 @@ export function KeepsakeSection({
 
       <div className="max-w-6xl mx-auto px-5 md:px-8 space-y-10">
         {/* Part 1: Preserved "I ♥ U" + 3 Keepsake Frames */}
-        <div className="bg-white border border-[#E6DDD4] rounded-3xl p-8 md:p-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+        <div
+          data-gsap="reveal"
+          className="bg-white border border-[#E6DDD4] rounded-3xl p-8 md:p-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center"
+        >
           <div className="lg:col-span-5 flex flex-col items-center text-center space-y-5">
             <p className="text-xs font-mono-tabular uppercase tracking-widest text-[#9E1B32]">
               Valentine Archive · Feb 14, 2026
@@ -129,7 +132,10 @@ export function KeepsakeSection({
         </div>
 
         {/* Part 2: The Original Question Revisited */}
-        <div className="bg-[#2B0810] text-[#FAF7F4] rounded-3xl p-8 md:p-14 text-center space-y-6">
+        <div
+          data-gsap="reveal"
+          className="bg-[#2B0810] text-[#FAF7F4] rounded-3xl p-8 md:p-14 text-center space-y-6"
+        >
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"

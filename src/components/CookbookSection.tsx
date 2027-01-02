@@ -14,6 +14,7 @@ import {
 import { formatEditorialDate } from '../lib/dateUtils';
 import { compressImageFile } from '../lib/imageUtils';
 import { subscribeToDishComments } from '../lib/journalService';
+import { sanitizeSafeImageUrl } from '../lib/security';
 import type { CookbookDish, DishComment, DishStatus, PartnerProfile } from '../types/journal';
 
 interface CookbookSectionProps {
@@ -79,7 +80,7 @@ export function CookbookSection({
 
   return (
     <section className="max-w-6xl mx-auto px-5 md:px-8 pt-8 md:pt-12 pb-16 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[#E6DDD4] pb-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-[#E6DDD4] pb-6" data-gsap="hero">
         <div className="space-y-2 max-w-xl">
           <p className="text-xs font-mono-tabular uppercase tracking-[0.2em] text-[#9E1B32]">
             Exclusive Cookbook · {dishes.length} {dishes.length === 1 ? 'Dish' : 'Dishes'}
@@ -220,6 +221,7 @@ function DishCard({
   const [comments, setComments] = useState<DishComment[]>([]);
   const [commentText, setCommentText] = useState('');
   const [sending, setSending] = useState(false);
+  const [commentError, setCommentError] = useState('');
 
   useEffect(() => {
     if (!showComments) return;
@@ -228,24 +230,60 @@ function DishCard({
 
   const ratings = [dish.partner1Rating, dish.partner2Rating].filter((n) => n > 0);
   const avg = ratings.length > 0 ? (ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1) : null;
+  const safeDishPhoto = sanitizeSafeImageUrl(dish.photoDataUrl);
 
   const handleComment = async (e: FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
+    const trimmed = commentText.trim();
+    if (!trimmed) return;
+    const tempId = `opt_${Date.now()}`;
+    const optimisticComment: DishComment = {
+      id: tempId,
+      journalId,
+      dishId: dish.id,
+      authorId: activeProfile.ownerId,
+      authorName: activeProfile.displayName,
+      text: trimmed,
+      createdAt: Date.now(),
+    };
+    setCommentError('');
+    setComments((prev) => [...prev, optimisticComment]);
+    setCommentText('');
     setSending(true);
     try {
-      await onAddComment(commentText.trim());
-      setCommentText('');
+      await onAddComment(trimmed);
+    } catch (err) {
+      setComments((prev) => prev.filter((c) => c.id !== tempId));
+      setCommentText(trimmed);
+      setCommentError(err instanceof Error ? err.message : 'Could not post comment.');
     } finally {
       setSending(false);
     }
   };
 
+  const handleDeleteCommentOptimistic = async (commentId: string) => {
+    const previous = comments;
+    setCommentError('');
+    setComments((prev) => prev.filter((c) => c.id !== commentId));
+    try {
+      await onDeleteComment(commentId);
+    } catch (err) {
+      setComments(previous);
+      setCommentError(err instanceof Error ? err.message : 'Could not remove comment.');
+    }
+  };
+
   return (
-    <article className="bg-white border border-[#E6DDD4] rounded-3xl overflow-hidden flex flex-col">
-      {dish.photoDataUrl ? (
+    <article className="bg-white border border-[#E6DDD4] rounded-3xl overflow-hidden flex flex-col" data-gsap="reveal">
+      {safeDishPhoto ? (
         <div className="aspect-[16/10] bg-[#F2ECE6] overflow-hidden">
-          <img src={dish.photoDataUrl} alt={dish.title} className="w-full h-full object-cover" />
+          <img
+            src={safeDishPhoto}
+            alt={dish.title}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover"
+          />
         </div>
       ) : (
         <div className="h-36 bg-[#2B0810] text-[#FAF7F4] p-6 flex flex-col justify-between">
@@ -366,20 +404,24 @@ function DishCard({
 
           {showComments && (
             <div className="space-y-3">
+              {commentError && (
+                <p className="text-[11px] text-[#9E1B32] bg-[#9E1B32]/10 px-3 py-1.5 rounded-lg">{commentError}</p>
+              )}
               {comments.length === 0 ? (
                 <p className="text-xs text-[#6B585B]">No comments yet — rate or drop your verdict below.</p>
               ) : (
-                <div className="space-y-2 max-h-44 overflow-y-auto">
+                <div className="space-y-2 max-h-44 overflow-y-auto" data-lenis-prevent>
                   {comments.map((c) => (
                     <div key={c.id} className="flex items-start justify-between gap-2 text-xs">
                       <p className="text-[#241B1D]">
                         <span className="font-semibold text-[#1A1516] mr-1.5">{c.authorName}</span>
                         {c.text}
                       </p>
-                      {canEdit && (
+                      {canEdit && !c.id.startsWith('opt_') && (
                         <button
                           type="button"
-                          onClick={() => void onDeleteComment(c.id)}
+                          onClick={() => void handleDeleteCommentOptimistic(c.id)}
+                          aria-label="Delete comment"
                           className="text-[#8C7A7E] hover:text-[#9E1B32] cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -535,6 +577,7 @@ function DishEditorModal({
     >
       <form
         onSubmit={handleSubmit}
+        data-lenis-prevent
         className="bg-[#FAF7F4] border border-[#E6DDD4] rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 space-y-4"
       >
         <div className="flex items-center justify-between border-b border-[#E6DDD4] pb-3">
@@ -548,15 +591,21 @@ function DishEditorModal({
 
         {error && <p className="text-xs text-[#9E1B32] bg-[#9E1B32]/10 px-3 py-2 rounded-lg">{error}</p>}
 
-        {photoDataUrl && (
-          <img src={photoDataUrl} alt="Dish preview" className="w-full max-h-48 object-cover rounded-2xl" />
+        {sanitizeSafeImageUrl(photoDataUrl) && (
+          <img
+            src={sanitizeSafeImageUrl(photoDataUrl)}
+            alt="Dish preview"
+            loading="lazy"
+            decoding="async"
+            className="w-full max-h-48 object-cover rounded-2xl"
+          />
         )}
 
         <div className="flex items-center gap-3">
           <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#D8CDC3] bg-white text-xs font-medium cursor-pointer">
             <ImagePlus className="w-4 h-4" />
             <span>{photoDataUrl ? 'Change Dish Photo' : 'Upload Dish Photo'}</span>
-            <input type="file" accept="image/*" onChange={handleUpload} className="sr-only" />
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={handleUpload} className="sr-only" />
           </label>
           {photoDataUrl && (
             <button type="button" onClick={() => setPhotoDataUrl('')} className="text-xs text-[#9E1B32] cursor-pointer">
